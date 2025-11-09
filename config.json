@@ -7,8 +7,8 @@
     "AMZN"
   ],
   "api_keys": {
-    "alpha_vantage": "OW5KUVYMPD59R7TO",
-    "finnhub": "YOUR_FINNHUB_API_KEY"
+    "alpha_vantage": "LO10Z47GRW9JSZ1G",
+    "finnhub": "d1fb1l1r01qpc737og2gd1fb1l1r01qpc737og30"
   },
   "schedule": {
     "interval_hours": 4,

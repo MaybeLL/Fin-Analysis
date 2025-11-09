@@ -48,6 +48,19 @@ python stock_news_analyzer.py --report AAPL --days 7
 python stock_news_analyzer.py --config my_config.json
 ```
 
+## VS Code 插件（可选）
+本仓库提供 VS Code 插件以在编辑器内查看情绪报告：
+
+1. 进入 `vscode-extension` 目录，执行 `npm install && npm run compile`
+2. 在 VS Code 中按 F5 启动 Extension Host
+3. 在新窗口中运行命令 “Fin Sentiment: Refresh Now / Generate Report”
+
+## 项目结构（重构后）
+- `fin_analysis/`：核心包（情感分析、新闻抓取、数据库、服务）
+- `stock_news_analyzer.py`：兼容 CLI 入口
+- `vscode_agent.py`：VS Code 扩展的 stdio 后端
+- `vscode-extension/`：VS Code 前端扩展源码
+
 ## 配置文件说明
 
 ```json

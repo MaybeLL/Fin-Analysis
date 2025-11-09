@@ -1,6 +1,0 @@
-requests
-schedule
-pyinstaller
-transformers
-torch
-textblob
