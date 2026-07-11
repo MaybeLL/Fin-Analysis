@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import datetime, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+from ..paths import default_db_path
 
 
 class NewsDatabase:
-    def __init__(self, db_path: str = "stock_news.db"):
-        self.db_path = db_path
+    def __init__(self, db_path: Optional[str] = None):
+        self.db_path = db_path or default_db_path()
         self.init_database()
 
     def init_database(self):

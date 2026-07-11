@@ -1,18 +1,22 @@
 from __future__ import annotations
 
 import json
+import os
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import schedule
 
 from .core.collector import NewsCollector
 from .core.db import NewsDatabase
+from .paths import default_config_path
 
 
 class StockNewsAnalyzer:
-    def __init__(self, config_file: str = "config.json"):
-        self.config = self.load_config(config_file)
+    def __init__(self, config_file: Optional[str] = None, db_path: Optional[str] = None):
+        self.config_file = config_file or default_config_path()
+        self.db_path = db_path
+        self.config = self.load_config(self.config_file)
         self.collector: NewsCollector | None = None
         self.running = False
         # analyzer lives inside collector; keep a handle for method toggling behavior
@@ -21,9 +25,9 @@ class StockNewsAnalyzer:
     def load_config(self, config_file: str) -> Dict[str, Any]:
         try:
             with open(config_file, "r", encoding="utf-8") as f:
-                return json.load(f)
+                config = json.load(f)
         except FileNotFoundError:
-            default_config: Dict[str, Any] = {
+            config = {
                 "stocks": ["AAPL", "GOOGL", "MSFT", "TSLA"],
                 "api_keys": {
                     "alpha_vantage": "YOUR_ALPHA_VANTAGE_API_KEY",
@@ -33,12 +37,27 @@ class StockNewsAnalyzer:
                 "analysis": {"sentiment_threshold": 0.1, "max_news_per_stock": 50},
             }
             with open(config_file, "w", encoding="utf-8") as f:
-                json.dump(default_config, f, indent=2, ensure_ascii=False)
-            return default_config
+                json.dump(config, f, indent=2, ensure_ascii=False)
+        return self._apply_env_overrides(config)
+
+    @staticmethod
+    def _apply_env_overrides(config: Dict[str, Any]) -> Dict[str, Any]:
+        """Environment variables take precedence over config file API keys.
+
+        Preferred for agent/CI usage so secrets never touch disk.
+        """
+        api_keys = config.setdefault("api_keys", {})
+        av = os.environ.get("ALPHA_VANTAGE_API_KEY")
+        fh = os.environ.get("FINNHUB_API_KEY")
+        if av:
+            api_keys["alpha_vantage"] = av
+        if fh:
+            api_keys["finnhub"] = fh
+        return config
 
     def _ensure_collector(self):
         if not self.collector:
-            self.collector = NewsCollector(self.config)
+            self.collector = NewsCollector(self.config, db_path=self.db_path)
             self.collector.analyzer.set_analysis_method(self._analysis_method)
         return self.collector
 
@@ -63,14 +82,18 @@ class StockNewsAnalyzer:
         return all_news
 
     def run_collection_cycle(self):
-        self.collector = NewsCollector(self.config)
+        self.collector = NewsCollector(self.config, db_path=self.db_path)
         self.collector.analyzer.set_analysis_method(self._analysis_method)
         for sym in self.config.get("stocks", []):
             self.collect_news_for_stock(sym)
             time.sleep(1)
 
+    # Backwards-compatible alias used by the CLI and stdio agent.
+    def run_once(self):
+        return self.run_collection_cycle()
+
     def generate_analysis_report(self, symbol: str, days: int = 7) -> Dict[str, Any]:
-        db = NewsDatabase()
+        db = NewsDatabase(self.db_path)
         recent_news = db.get_recent_news(symbol, days)
         if not recent_news:
             return {"error": f"没有找到 {symbol} 最近 {days} 天的新闻"}

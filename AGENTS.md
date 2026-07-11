@@ -1,18 +1,21 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-- `fin_analysis/` is the Python package used by the VS Code extension and CLI:
+- `fin_analysis/` is the Python package; it is the single source of truth:
+  - `fin_analysis/cli.py` (argparse CLI entry point, `fin-analysis` console script — JSON to stdout)
+  - `fin_analysis/agent.py` (stdio JSON protocol server, exposed via `fin-analysis serve`)
   - `fin_analysis/core/analyzer.py` (sentiment logic, FinBERT + lightweight)
   - `fin_analysis/core/collector.py` (news fetchers for Alpha Vantage, Finnhub)
   - `fin_analysis/core/db.py` (SQLite access)
   - `fin_analysis/service.py` (high-level orchestration)
-- `stock_news_analyzer.py` remains as a thin CLI entry, delegating to `fin_analysis.service`.
-- `vscode_agent.py` is the stdio JSON bridge consumed by the VS Code extension in `vscode-extension/`.
-- Legacy GUI/build artifacts have been removed (e.g., `gui_app.py`, `*.spec`, PyInstaller scripts) to streamline the codebase.
+  - `fin_analysis/paths.py` (data/config/cache locations under `~/.fin-analysis`, override via `FIN_ANALYSIS_HOME`)
+- `stock_news_analyzer.py` and `vscode_agent.py` are thin backwards-compat shims delegating to `fin_analysis.cli` / `fin_analysis.agent`.
+- Packaging is via `pyproject.toml` (hatchling). Core deps are light (`requests`, `textblob`, `schedule`); FinBERT/torch live behind the optional `[finbert]` extra.
 
 ## Build, Test, and Development Commands
-- `pip install -r requirements.txt` installs dependencies.
-- `python stock_news_analyzer.py` runs the CLI; use `--once` for single cycle or `--report AAPL --days 7` for a summary.
+- `uv pip install -e .` (or `pip install -e .`) installs the package; `fin-analysis` then runs from PATH.
+- `fin-analysis analyze "<text>"`, `fin-analysis report AAPL --days 7`, `fin-analysis collect --symbols AAPL TSLA`.
+- `uv build` produces wheel + sdist in `dist/`; `uv publish` (or `twine upload`) releases to PyPI.
 - VS Code extension: `cd vscode-extension && npm install && npm run compile` then F5 to launch an Extension Host.
 
 ## Coding Style & Naming Conventions

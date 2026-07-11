@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Local config with secrets (use config.example.json as a template)
+config.json
+
+# Runtime data
+stock_news.db
+*.sqlite
+*.sqlite3
+models/
+.fin-analysis/
+
+# OS / editor
+.DS_Store

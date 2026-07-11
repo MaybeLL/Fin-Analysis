@@ -1,22 +1,35 @@
 [project]
 name = "fin-analysis"
-version = "0.1.0"
-description = "Add your description here"
-requires-python = ">=3.12"
+version = "0.2.0"
+description = "Financial news sentiment analysis CLI with JSON output, usable by AI agents."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["finance", "sentiment", "news", "cli", "agent", "finbert"]
 dependencies = [
-    "pyinstaller>=6.14.1",
-    "requests>=2.32.4",
-    "schedule>=1.2.2",
-    "textblob>=0.19.0",
-    "torch>=2.7.1",
-    "transformers>=4.53.0",
-    "tqdm>=4.27",
-    "numpy>=1.17",
-    "tokenizers>=0.21.0",
-    "huggingface-hub>=0.30.0",
-    "safetensors>=0.4.3",
-    "PyYAML>=5.1",
-    "regex>=2019.12.17",
-    "filelock>=3.0",
-    "packaging>=20.0",
+    "requests>=2.32",
+    "textblob>=0.19",
+    "schedule>=1.2",
 ]
+
+[project.optional-dependencies]
+# Local FinBERT sentiment (heavy: pulls in torch). Install with:
+#   pip install "fin-analysis[finbert]"   then   fin-analysis download-model
+finbert = [
+    "torch>=2.2",
+    "transformers>=4.40",
+    "tokenizers>=0.21",
+    "huggingface-hub>=0.30",
+    "safetensors>=0.4.3",
+    "numpy>=1.24",
+]
+
+[project.scripts]
+fin-analysis = "fin_analysis.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["fin_analysis"]

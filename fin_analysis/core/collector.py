@@ -8,15 +8,17 @@ import requests
 from .analyzer import NewsAnalyzer
 from .db import NewsDatabase
 from .models import NewsItem
+from ..paths import default_model_cache_dir
 
 
 class NewsCollector:
-    def __init__(self, config: Dict[str, Any] | None = None):
+    def __init__(self, config: Dict[str, Any] | None = None, db_path: str | None = None):
         self.config = config or {}
-        use_finbert = self.config.get("analysis", {}).get("use_finbert", True)
-        cache_dir = self.config.get("analysis", {}).get("model_cache_dir", "./models")
+        analysis = self.config.get("analysis", {})
+        use_finbert = analysis.get("use_finbert", True)
+        cache_dir = analysis.get("model_cache_dir") or default_model_cache_dir()
         self.analyzer = NewsAnalyzer(use_finbert=use_finbert, cache_dir=cache_dir)
-        self.database = NewsDatabase()
+        self.database = NewsDatabase(db_path)
 
     def fetch_alpha_vantage_news(self, symbol: str, api_key: str) -> List[NewsItem]:
         url = "https://www.alphavantage.co/query"
