@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from typing import Any, Dict, List, Optional
 
 import schedule
 
+from . import keys
 from .core.collector import NewsCollector
 from .core.db import NewsDatabase
 from .paths import default_config_path
@@ -38,21 +38,19 @@ class StockNewsAnalyzer:
             }
             with open(config_file, "w", encoding="utf-8") as f:
                 json.dump(config, f, indent=2, ensure_ascii=False)
-        return self._apply_env_overrides(config)
+        return self._resolve_api_keys(config)
 
-    @staticmethod
-    def _apply_env_overrides(config: Dict[str, Any]) -> Dict[str, Any]:
-        """Environment variables take precedence over config file API keys.
+    def _resolve_api_keys(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Resolve API keys with precedence: env/.env > sqlite settings > config.json.
 
-        Preferred for agent/CI usage so secrets never touch disk.
+        Preferred for agent/CI usage so secrets never need to touch config.json.
         """
+        keys.load_dotenv()  # idempotent; honors .env even when not entered via the CLI
+        db = NewsDatabase(self.db_path)
         api_keys = config.setdefault("api_keys", {})
-        av = os.environ.get("ALPHA_VANTAGE_API_KEY")
-        fh = os.environ.get("FINNHUB_API_KEY")
-        if av:
-            api_keys["alpha_vantage"] = av
-        if fh:
-            api_keys["finnhub"] = fh
+        for provider, (value, _source) in keys.resolve_all(config, db).items():
+            if value:
+                api_keys[provider] = value
         return config
 
     def _ensure_collector(self):

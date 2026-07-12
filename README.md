@@ -36,6 +36,9 @@ fin-analysis download-model               # 下载 ProsusAI/finbert 到本地缓
 ## 使用方法
 
 ```bash
+# 设置 API key（交互式，存入 sqlite；详见「配置与密钥」）
+fin-analysis init
+
 # 分析任意文本（最适合 Agent：无需 API key / DB）
 fin-analysis analyze "Apple beats earnings, stock surges to record high"
 fin-analysis analyze "shares plunge on weak guidance" --method lightweight
@@ -90,19 +93,32 @@ python -m fin_analysis analyze "..."
 
 ## 配置与密钥
 
-`collect` / `report` 需要新闻源 API key：
+`collect` 需要新闻源 API key（`analyze` / `report` 不需要）：
 
 - [Alpha Vantage API](https://www.alphavantage.co/support/#api-key)
 - [Finnhub API](https://finnhub.io/register)
 
-两种提供方式（**环境变量优先**，推荐 Agent/CI 使用，密钥不落盘）：
+### 三种提供方式（按优先级从高到低）
 
-```bash
-export ALPHA_VANTAGE_API_KEY=your_key
-export FINNHUB_API_KEY=your_key
-```
+1. **环境变量**（推荐 Agent/CI，密钥不落盘）：
+   ```bash
+   export ALPHA_VANTAGE_API_KEY=your_key
+   export FINNHUB_API_KEY=your_key
+   ```
+2. **`.env` 文件**（仓库开发/CI 友好）：复制 `.env.example` 为 `.env`（在当前目录或 `$FIN_ANALYSIS_HOME`），填入 key。工具启动时自动加载，真实环境变量优先。
+3. **交互式录入 → sqlite**（安装后一次性设置，持久保存）：
+   ```bash
+   fin-analysis init                       # 交互提示逐个录入（存入 sqlite）
+   fin-analysis init --alpha-vantage AV --finnhub FH   # 非交互
+   fin-analysis init --alpha-vantage AV --env          # 同时写入 ./.env
+   ```
+   首次运行 `collect` 且检测到终端（TTY）时，也会自动提示录入缺失的 key。
 
-或写入配置文件。配置、数据库、模型缓存默认存放在 **`~/.fin-analysis/`**（不依赖当前工作目录），可用环境变量 `FIN_ANALYSIS_HOME` 覆盖根目录，或用 `--config` / `--db` 指定路径。参考 `config.example.json`：
+> 读取优先级：**环境变量 / `.env` > sqlite > `config.json`**。用 `fin-analysis config --show` 查看每个 key 当前来自哪一层（值已掩码）。
+>
+> **Agent 安全**：非 TTY（被 Agent 调用）时绝不阻塞等待输入——`init` 无 key 会返回清晰 JSON 错误，`collect` 会跳过缺 key 的数据源。
+
+配置、数据库、模型缓存默认存放在 **`~/.fin-analysis/`**（不依赖当前工作目录），可用环境变量 `FIN_ANALYSIS_HOME` 覆盖根目录，或用 `--config` / `--db` 指定路径。也可写入配置文件，参考 `config.example.json`：
 
 ```json
 {
@@ -116,7 +132,7 @@ export FINNHUB_API_KEY=your_key
 }
 ```
 
-> ⚠️ 不要把真实密钥提交进仓库。`config.json` 已在 `.gitignore` 中，请复制 `config.example.json` 使用，或用环境变量。
+> ⚠️ 不要把真实密钥提交进仓库。`config.json` 与 `.env` 均已在 `.gitignore` 中，请复制 `config.example.json` / `.env.example` 使用，或用环境变量 / `fin-analysis init`。
 
 ## 发布（维护者）
 

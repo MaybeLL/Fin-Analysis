@@ -8,6 +8,7 @@ machine-parseable.
 
 Examples:
   fin-analysis analyze "Apple beats earnings, stock surges"
+  fin-analysis init                       # interactively set API keys (stored in sqlite)
   fin-analysis report AAPL --days 7
   fin-analysis collect --symbols AAPL TSLA
   fin-analysis download-model
@@ -19,10 +20,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import Any, Dict
+from pathlib import Path
+from typing import Any, Dict, List
 
-from . import __version__
+from . import __version__, keys
 from .agent import stdout_to_stderr
+from .core.db import NewsDatabase
 from .paths import default_config_path, default_db_path, default_model_cache_dir
 
 METHODS = ("auto", "finbert", "lightweight")
@@ -37,6 +40,46 @@ def _emit(obj: Dict[str, Any]) -> None:
 def _fail(message: str, code: str = "ERROR") -> int:
     _emit({"error": message, "code": code})
     return 1
+
+
+def _is_tty() -> bool:
+    return bool(sys.stdin.isatty() and sys.stdout.isatty())
+
+
+def _prompt_keys(db: Any, config: Any, providers: List[str]) -> Dict[str, str]:
+    """Interactively prompt for each provider's key on a TTY.
+
+    Prompts are written to stderr so stdout stays JSON-only. Returns only the
+    providers the user actually entered a value for.
+    """
+    entries: Dict[str, str] = {}
+    print("Enter API keys (press Enter to keep the current value):", file=sys.stderr)
+    for provider in providers:
+        current, source = keys.resolve_key(provider, config, db)
+        hint = f"[current: {keys.mask(current)} via {source}]" if current else "[not set]"
+        print(f"  {keys.LABELS[provider]} API key {hint}: ", end="", file=sys.stderr, flush=True)
+        try:
+            value = input().strip()
+        except EOFError:
+            value = ""
+        if value:
+            entries[provider] = value
+    return entries
+
+
+def _persist_keys(entries: Dict[str, str], db: Any, to_env: bool, env_path: Path) -> Dict[str, Any]:
+    """Persist entered keys to sqlite (always) and optionally to a .env file."""
+    written: Dict[str, Any] = {}
+    for provider, value in entries.items():
+        if not value:
+            continue
+        keys.save_to_sqlite(db, provider, value)
+        targets = ["sqlite"]
+        if to_env:
+            keys.save_to_env(provider, value, env_path)
+            targets.append(str(env_path))
+        written[provider] = {"value": keys.mask(value), "targets": targets}
+    return written
 
 
 # --------------------------------------------------------------------------- #
@@ -79,11 +122,57 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 1 if isinstance(report, dict) and "error" in report else 0
 
 
+def cmd_init(args: argparse.Namespace) -> int:
+    keys.load_dotenv()
+    db = NewsDatabase(args.db)
+    to_env = bool(args.env or args.env_file)
+    env_path = Path(args.env_file) if args.env_file else (Path.cwd() / ".env")
+
+    flag_entries: Dict[str, str] = {}
+    if args.alpha_vantage:
+        flag_entries["alpha_vantage"] = args.alpha_vantage
+    if args.finnhub:
+        flag_entries["finnhub"] = args.finnhub
+
+    if flag_entries:
+        entries = flag_entries
+    elif _is_tty():
+        entries = _prompt_keys(db, None, keys.PROVIDERS)
+    else:
+        return _fail(
+            "No API keys provided and no TTY for interactive input. Pass "
+            "--alpha-vantage/--finnhub, set ALPHA_VANTAGE_API_KEY/FINNHUB_API_KEY, "
+            "or run `fin-analysis init` in a terminal.",
+            "NO_INPUT",
+        )
+
+    if not entries:
+        _emit({"ok": True, "written": {}, "note": "No keys entered; nothing changed."})
+        return 0
+
+    written = _persist_keys(entries, db, to_env, env_path)
+    _emit({"ok": True, "written": written})
+    return 0
+
+
 def cmd_collect(args: argparse.Namespace) -> int:
     from .service import StockNewsAnalyzer
 
     with stdout_to_stderr():
         analyzer = StockNewsAnalyzer(config_file=args.config, db_path=args.db)
+
+    # First-run convenience: if keys are missing and we're on a TTY, offer to enter
+    # them now. Never blocks a non-TTY (agent) invocation.
+    db = NewsDatabase(args.db)
+    missing = [p for p, (val, _s) in keys.resolve_all(analyzer.config, db).items() if val is None]
+    if missing and _is_tty() and not args.no_input:
+        entries = _prompt_keys(db, analyzer.config, missing)
+        if entries:
+            _persist_keys(entries, db, False, Path.cwd() / ".env")
+            with stdout_to_stderr():
+                analyzer = StockNewsAnalyzer(config_file=args.config, db_path=args.db)
+
+    with stdout_to_stderr():
         if args.method:
             analyzer.set_analysis_method(args.method)
         symbols = args.symbols or analyzer.config.get("stocks", [])
@@ -139,14 +228,22 @@ def cmd_config(args: argparse.Namespace) -> int:
         _emit({"ok": True, "config": analyzer.config_file, "action": "initialized"})
         return 0
 
-    # Default / --show: load config and print it with masked secrets.
+    # Default / --show: load config and print it with masked secrets + key sources.
     with stdout_to_stderr():
         analyzer = StockNewsAnalyzer(config_file=args.config, db_path=args.db)
+        db = NewsDatabase(args.db)
+    resolved = keys.resolve_all(analyzer.config, db)
+
     cfg = json.loads(json.dumps(analyzer.config))  # deep copy
-    for key, val in (cfg.get("api_keys") or {}).items():
-        if val and not str(val).startswith("YOUR_"):
-            cfg["api_keys"][key] = str(val)[:4] + "…" + str(val)[-2:] if len(str(val)) > 6 else "***"
-    _emit({"config_path": analyzer.config_file, "config": cfg})
+    cfg["api_keys"] = {p: keys.mask(val) for p, (val, _s) in resolved.items()}
+    key_sources = {p: {"source": src, "value": keys.mask(val)} for p, (val, src) in resolved.items()}
+
+    _emit({
+        "config_path": analyzer.config_file,
+        "db": analyzer.db_path or default_db_path(),
+        "api_keys": key_sources,
+        "config": cfg,
+    })
     return 0
 
 
@@ -184,7 +281,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_collect.add_argument("--method", choices=METHODS, default=None)
     p_collect.add_argument("--config", default=None)
     p_collect.add_argument("--db", default=None)
+    p_collect.add_argument("--no-input", action="store_true", help="Never prompt for missing API keys, even on a TTY.")
     p_collect.set_defaults(func=cmd_collect)
+
+    # init (API keys)
+    p_init = sub.add_parser("init", help="Set API keys (interactive on a TTY; stored in sqlite).")
+    p_init.add_argument("--alpha-vantage", default=None, help="Alpha Vantage API key (non-interactive).")
+    p_init.add_argument("--finnhub", default=None, help="Finnhub API key (non-interactive).")
+    p_init.add_argument("--env", action="store_true", help="Also write keys to a .env file (default ./.env).")
+    p_init.add_argument("--env-file", default=None, help="Path to the .env file to write (implies --env).")
+    p_init.add_argument("--db", default=None)
+    p_init.set_defaults(func=cmd_init)
 
     # download-model
     p_dl = sub.add_parser("download-model", help="Pre-download the FinBERT model (requires [finbert] extra).")
@@ -207,6 +314,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    keys.load_dotenv()  # populate os.environ from .env before anything reads keys
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

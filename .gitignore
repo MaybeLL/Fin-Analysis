@@ -8,8 +8,9 @@ dist/
 .venv/
 venv/
 
-# Local config with secrets (use config.example.json as a template)
+# Local config / secrets (use the *.example templates)
 config.json
+.env
 
 # Runtime data
 stock_news.db

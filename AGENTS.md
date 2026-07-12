@@ -9,6 +9,8 @@
   - `fin_analysis/core/db.py` (SQLite access)
   - `fin_analysis/service.py` (high-level orchestration)
   - `fin_analysis/paths.py` (data/config/cache locations under `~/.fin-analysis`, override via `FIN_ANALYSIS_HOME`)
+  - `fin_analysis/keys.py` (API-key resolution + .env loader + sqlite/.env persistence)
+- API keys resolve with precedence **env / `.env` > sqlite `settings` table > `config.json`** (`keys.resolve_all`). `fin-analysis init` stores keys in sqlite (and, with `--env`, a project-root `.env`); `collect` also prompts on first run when a TTY is present. Non-TTY invocations never block on input.
 - `stock_news_analyzer.py` and `vscode_agent.py` are thin backwards-compat shims delegating to `fin_analysis.cli` / `fin_analysis.agent`.
 - Packaging is via `pyproject.toml` (hatchling). Core deps are light (`requests`, `textblob`, `schedule`); FinBERT/torch live behind the optional `[finbert]` extra.
 
