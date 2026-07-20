@@ -33,3 +33,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["fin_analysis"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "/.DS_Store",
+    "/.vscode",
+    "/vscode-extension",
+]

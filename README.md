@@ -10,11 +10,24 @@
 - 🧠 情感分析：轻量关键词分析（默认，零额外依赖）+ 可选 FinBERT（本地 ML 模型）
 - 💾 SQLite 存储，按股票/时间聚合报告
 - 🤖 Agent 友好：`analyze` 可直接分析任意文本，无需 API key 或数据库
-- 🔌 stdio JSON 协议（`serve`），供长连接场景 / VS Code 扩展使用
+- 🔌 stdio JSON 协议（`serve`），供需要长连接的宿主调用
 
 ## 安装
 
-推荐用 [pipx](https://pipx.pypa.io/) 或 [uv](https://docs.astral.sh/uv/) 安装，命令会进入 PATH，Agent 可直接调用：
+### GitHub Release 一键安装（macOS / Linux）
+
+每个 GitHub Release 都会附带安装脚本。安装最新版：
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/MaybeLL/Fin-Analysis/releases/latest/download/install.sh | sh
+```
+
+该脚本会在需要时安装 `uv`，然后从 PyPI 安装或升级 `fin-analysis`。如需可复现安装，请改用固定版本的 Release URL；下载 `install.sh` 与 `SHA256SUMS` 后，可用
+`grep ' install.sh$' SHA256SUMS | shasum -a 256 -c -` 验证脚本。Windows 用户请使用下方的 `uv` 或 `pipx` 命令。
+
+### 包管理器安装
+
+也可以用 [pipx](https://pipx.pypa.io/) 或 [uv](https://docs.astral.sh/uv/) 安装。它们会隔离依赖并将命令加入 PATH：
 
 ```bash
 pipx install fin-analysis
@@ -23,6 +36,24 @@ uv tool install fin-analysis
 ```
 
 也可用 pip：`pip install fin-analysis`
+
+### 给其他用户分发
+
+发布到 PyPI 后，用户只需运行以下任一命令即可安装，无需手动安装 Python 依赖：
+
+```bash
+# 推荐：安装后可一直使用 fin-analysis 命令
+pipx install fin-analysis
+# 或
+uv tool install fin-analysis
+
+# 已安装 uv 时，也可不安装到本机，直接执行
+uvx fin-analysis analyze "Apple beats earnings"
+```
+
+维护者发布一个新版本后，用户可执行 `pipx upgrade fin-analysis` 或
+`uv tool upgrade fin-analysis` 升级。基础功能只要求 Python 3.10+；新闻采集
+需要自行申请 Alpha Vantage 或 Finnhub 的 API Key，FinBERT 是另行安装的可选功能。
 
 ### 可选：FinBERT（高级情感分析）
 
@@ -52,7 +83,7 @@ fin-analysis collect --symbols AAPL TSLA
 # 下载 FinBERT 模型（需安装 [finbert] extra）
 fin-analysis download-model
 
-# 启动 stdio JSON 服务（长连接 / VS Code 扩展）
+# 启动 stdio JSON 服务（长连接宿主）
 echo '{"id":"1","method":"ping"}' | fin-analysis serve
 
 # 查看 / 初始化配置
@@ -141,6 +172,10 @@ uv build                 # 生成 wheel + sdist 到 dist/
 uv publish               # 发布到 PyPI（或 twine upload dist/*）
 ```
 
+正式发布使用 Git 标签触发 GitHub Actions：先在 PyPI 的 Publishing 页面为
+`MaybeLL/Fin-Analysis` 的 `.github/workflows/release.yml` 配置 Trusted Publisher，随后推送与
+`pyproject.toml` 版本一致的标签（例如 `v0.2.0`）。工作流会构建、发布到 PyPI，并创建含安装脚本、工件和 `SHA256SUMS` 的 GitHub Release。
+
 ## 项目结构
 
 - `fin_analysis/`：核心包
@@ -149,11 +184,4 @@ uv publish               # 发布到 PyPI（或 twine upload dist/*）
   - `service.py`：编排（配置、抓取、报告、调度）
   - `core/`：`analyzer.py`（情感）、`collector.py`（新闻源）、`db.py`（SQLite）、`models.py`
   - `paths.py`：数据/配置/缓存路径
-- `stock_news_analyzer.py`、`vscode_agent.py`：向后兼容的薄 shim（分别转调 `fin_analysis.cli` / `fin_analysis.agent`）
-- `vscode-extension/`：VS Code 前端扩展源码
-
-## VS Code 插件（可选）
-
-1. 进入 `vscode-extension`，执行 `npm install && npm run compile`
-2. 在 VS Code 中按 F5 启动 Extension Host
-3. 运行命令 "Fin Sentiment: Refresh Now / Generate Report"
+- `stock_news_analyzer.py`：向后兼容的 CLI 薄 shim

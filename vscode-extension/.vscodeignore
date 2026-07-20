@@ -1,7 +1,0 @@
-out/test/**
-src/**
-.vscode/**
-**/*.map
-node_modules/**
-**/*.ts
-

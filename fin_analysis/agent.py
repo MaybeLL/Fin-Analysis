@@ -3,9 +3,9 @@
 Stdio JSON agent for Fin-Analysis.
 
 Speaks a simple JSON-over-stdio protocol (one JSON object per line). Only writes
-JSON to stdout; all logs and library prints go to stderr. Used by the VS Code
-extension and available via ``fin-analysis serve`` for any host that wants a
-long-lived connection instead of one-shot CLI calls.
+JSON to stdout; all logs and library prints go to stderr. Available via
+``fin-analysis serve`` for hosts that want a long-lived connection instead of
+one-shot CLI calls.
 
 Request format (one JSON per line):
   {"id": "<string>", "method": "runReport", "params": {"symbol": "AAPL", "days": 7}}

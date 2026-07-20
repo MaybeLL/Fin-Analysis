@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify that the tag matches the package version
+        run: |
+          python - <<'PY'
+          import os
+          import tomllib
+
+          with open("pyproject.toml", "rb") as file:
+              version = tomllib.load(file)["project"]["version"]
+          expected_tag = f"v{version}"
+          actual_tag = os.environ["GITHUB_REF_NAME"]
+          if actual_tag != expected_tag:
+              raise SystemExit(f"Tag {actual_tag} does not match {expected_tag}")
+          PY
+
+      - name: Build distributions
+        run: uv build
+
+      - name: Run a CLI smoke test
+        run: uv run python -m fin_analysis analyze "Apple beats earnings" --method lightweight
+
+      - name: Create release checksums
+        run: |
+          (
+            cd dist
+            shasum -a 256 *.tar.gz *.whl
+          ) > SHA256SUMS
+          shasum -a 256 scripts/install.sh | sed 's#  scripts/#  #' >> SHA256SUMS
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/* \
+            scripts/install.sh \
+            SHA256SUMS \
+            --generate-notes \
+            --title "fin-analysis $GITHUB_REF_NAME"
