@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install package
+        run: uv pip install --system -e .
+
+      - name: Check shell installer syntax
+        run: sh -n scripts/install.sh
+
+      - name: Compile Python sources
+        run: python -m compileall -q fin_analysis
+
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Smoke test installed CLI entry point
+        env:
+          FIN_ANALYSIS_HOME: ${{ runner.temp }}/fin-analysis
+        run: |
+          fin-analysis --version
+          fin-analysis analyze "Apple beats earnings" --method lightweight > "$RUNNER_TEMP/analyze.json"
+          python -c 'import json, os, pathlib; result = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "analyze.json").read_text()); assert result["engine"] == "lightweight"'
+
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    needs: test
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Build wheel and source distribution
+        run: uv build
+
+      - name: Inspect build artifacts
+        run: ls -lh dist/
