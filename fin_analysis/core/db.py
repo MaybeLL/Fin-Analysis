@@ -1,16 +1,17 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import timedelta
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional
 
 from ..paths import default_db_path
 from .models import NewsItem
 from .symbols import normalize_symbol
 from .times import to_db, utc_now
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _CREATE_NEWS = """
     CREATE TABLE news (
@@ -45,7 +46,14 @@ _CREATE_COLLECTIONS = """
         provider TEXT NOT NULL,
         window_days INTEGER NOT NULL,
         collected_at DATETIME NOT NULL,
+        incomplete_dates TEXT NOT NULL,
         PRIMARY KEY (stock_symbol, provider)
+    )
+"""
+_CREATE_COMPANIES = """
+    CREATE TABLE companies (
+        stock_symbol TEXT PRIMARY KEY,
+        name TEXT
     )
 """
 _COPY_OLD_NEWS = """
@@ -80,19 +88,26 @@ class NewsDatabase:
             conn.execute("BEGIN IMMEDIATE")
             if self._version(conn) >= SCHEMA_VERSION:  # another process got here first
                 return
-            has_old_news = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'news'"
-            ).fetchone()
-            if has_old_news:
-                conn.execute("ALTER TABLE news RENAME TO news_old")
-            conn.execute(_CREATE_NEWS)
-            conn.execute(_CREATE_NEWS_INDEX)
-            conn.execute(_CREATE_SETTINGS)
+            if self._version(conn) == 0:
+                self._create_news(conn)
+            # Version 1 did not record gaps; dropping its log only forces a refetch.
+            conn.execute("DROP TABLE IF EXISTS collections")
             conn.execute(_CREATE_COLLECTIONS)
-            if has_old_news:
-                conn.execute(_COPY_OLD_NEWS)
-                conn.execute("DROP TABLE news_old")
+            conn.execute(_CREATE_COMPANIES)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    @staticmethod
+    def _create_news(conn: sqlite3.Connection) -> None:
+        """Create the news tables, carrying over rows from the unversioned schema."""
+        has_old_news = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'news'").fetchone()
+        if has_old_news:
+            conn.execute("ALTER TABLE news RENAME TO news_old")
+        conn.execute(_CREATE_NEWS)
+        conn.execute(_CREATE_NEWS_INDEX)
+        conn.execute(_CREATE_SETTINGS)
+        if has_old_news:
+            conn.execute(_COPY_OLD_NEWS)
+            conn.execute("DROP TABLE news_old")
 
     @staticmethod
     def _version(conn: sqlite3.Connection) -> int:
@@ -119,23 +134,22 @@ class NewsDatabase:
             return {row["key"]: row["value"] for row in conn.execute("SELECT key, value FROM settings")}
 
     def save_news(self, stock_symbol: str, news: NewsItem) -> None:
+        self.save_many(stock_symbol, [news])
+
+    def save_many(self, stock_symbol: str, items: Iterable[NewsItem]) -> None:
+        symbol = normalize_symbol(stock_symbol)
+        rows = [
+            (symbol, n.title, n.content, n.url, n.source, to_db(n.publish_time), n.sentiment_score, n.sentiment_label)
+            for n in items
+        ]
         with self._transaction() as conn:
-            conn.execute(
+            conn.executemany(
                 """
                 INSERT OR REPLACE INTO news
                 (stock_symbol, title, content, url, source, publish_time, sentiment_score, sentiment_label)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (
-                    normalize_symbol(stock_symbol),
-                    news.title,
-                    news.content,
-                    news.url,
-                    news.source,
-                    to_db(news.publish_time),
-                    news.sentiment_score,
-                    news.sentiment_label,
-                ),
+                rows,
             )
 
     def get_recent_news(self, stock_symbol: str, days: int = 7) -> List[Dict[str, Any]]:
@@ -151,21 +165,40 @@ class NewsDatabase:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def record_collection(self, stock_symbol: str, provider: str, window_days: int) -> str:
+    def record_collection(
+        self, stock_symbol: str, provider: str, window_days: int, incomplete_dates: List[str]
+    ) -> str:
         """Remember a successful fetch and return its timestamp."""
         collected_at = to_db(utc_now())
         with self._transaction() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO collections (stock_symbol, provider, window_days, collected_at) "
-                "VALUES (?, ?, ?, ?)",
-                (normalize_symbol(stock_symbol), provider, window_days, collected_at),
+                "INSERT OR REPLACE INTO collections "
+                "(stock_symbol, provider, window_days, collected_at, incomplete_dates) VALUES (?, ?, ?, ?, ?)",
+                (normalize_symbol(stock_symbol), provider, window_days, collected_at, json.dumps(incomplete_dates)),
             )
         return collected_at
 
     def get_collection(self, stock_symbol: str, provider: str) -> Optional[Dict[str, Any]]:
         with self._transaction() as conn:
             row = conn.execute(
-                "SELECT window_days, collected_at FROM collections WHERE stock_symbol = ? AND provider = ?",
+                "SELECT window_days, collected_at, incomplete_dates FROM collections "
+                "WHERE stock_symbol = ? AND provider = ?",
                 (normalize_symbol(stock_symbol), provider),
+            ).fetchone()
+        return {**dict(row), "incomplete_dates": json.loads(row["incomplete_dates"])} if row else None
+
+    def save_company(self, stock_symbol: str, name: Optional[str]) -> None:
+        """Store a looked-up name; None records that the provider knows no name."""
+        with self._transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO companies (stock_symbol, name) VALUES (?, ?)",
+                (normalize_symbol(stock_symbol), name),
+            )
+
+    def get_company(self, stock_symbol: str) -> Optional[Dict[str, Any]]:
+        """Return the stored lookup, or None if the company was never looked up."""
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT name FROM companies WHERE stock_symbol = ?", (normalize_symbol(stock_symbol),)
             ).fetchone()
         return dict(row) if row else None

@@ -75,6 +75,26 @@ class NewsDatabaseTests(unittest.TestCase):
         self.assertEqual([n["title"] for n in db.get_recent_news("AAPL")], ["old"])
         self.assertEqual(db.get_setting("finnhub_api_key"), "secret")
 
+    def test_upgrades_version_1(self) -> None:
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.executescript(
+                """
+                CREATE TABLE news (id INTEGER PRIMARY KEY AUTOINCREMENT, stock_symbol TEXT NOT NULL,
+                    title TEXT NOT NULL, content TEXT, url TEXT, source TEXT, publish_time DATETIME,
+                    sentiment_score REAL, sentiment_label TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+                CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at DATETIME);
+                CREATE TABLE collections (stock_symbol TEXT NOT NULL, provider TEXT NOT NULL,
+                    window_days INTEGER NOT NULL, collected_at DATETIME NOT NULL, PRIMARY KEY (stock_symbol, provider));
+                INSERT INTO collections VALUES ('AAPL', 'finnhub', 7, '2026-01-01 00:00:00');
+                INSERT INTO news (stock_symbol, title, publish_time) VALUES ('AAPL', 'kept', datetime('now'));
+                PRAGMA user_version = 1;
+                """
+            )
+        db = NewsDatabase(self.path)
+        self.assertEqual([n["title"] for n in db.get_recent_news("AAPL")], ["kept"])
+        # Version 1 never recorded gaps, so its fetches must not be trusted as complete.
+        self.assertIsNone(db.get_collection("AAPL", "finnhub"))
+
 
 if __name__ == "__main__":
     unittest.main()

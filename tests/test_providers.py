@@ -60,17 +60,28 @@ class ProviderTests(unittest.TestCase):
         self.assert_code("PROVIDER_ERROR", providers.fetch_finnhub, return_value=bad)
 
     def test_empty_results_are_not_errors(self) -> None:
-        self.assertEqual(self.fetch(providers.fetch_finnhub, return_value=response([])), [])
-        self.assertEqual(self.fetch(providers.fetch_alpha_vantage, return_value=response({"feed": []})), [])
+        self.assertEqual(self.fetch(providers.fetch_finnhub, return_value=response([])).items, [])
+        self.assertEqual(self.fetch(providers.fetch_alpha_vantage, return_value=response({"feed": []})).items, [])
         none = response({"Information": "No articles found. Please adjust the time range."})
-        self.assertEqual(self.fetch(providers.fetch_alpha_vantage, return_value=none), [])
+        self.assertEqual(self.fetch(providers.fetch_alpha_vantage, return_value=none).items, [])
+
+    def test_html_entities_are_decoded(self) -> None:
+        resp = response([{"headline": "AT&amp;T&#39;s plan", "summary": None, "datetime": 1}])
+        item = self.fetch(providers.fetch_finnhub, return_value=resp).items[0]
+        self.assertEqual((item.title, item.content), ("AT&T's plan", ""))
+
+    def test_full_alpha_vantage_response_reports_gaps(self) -> None:
+        now = datetime.now(timezone.utc)
+        feed = [{"title": "a", "time_published": now.strftime("%Y%m%dT%H%M%S")}] * providers.ALPHA_VANTAGE_LIMIT
+        result = self.fetch(providers.fetch_alpha_vantage, return_value=response({"feed": feed}))
+        self.assertEqual(len(result.incomplete_dates), 8)
 
     def test_parses_times_as_utc_and_drops_undated_items(self) -> None:
         expected = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
         av = response({"feed": [{"title": "a", "time_published": "20260102T030405"}, {"title": "undated"}]})
         fh = response([{"headline": "a", "datetime": int(expected.timestamp())}, {"headline": "undated", "datetime": 0}])
         for fetcher, resp in ((providers.fetch_alpha_vantage, av), (providers.fetch_finnhub, fh)):
-            items = self.fetch(fetcher, return_value=resp)
+            items = self.fetch(fetcher, return_value=resp).items
             self.assertEqual([(i.title, i.publish_time) for i in items], [("a", expected)])
 
 

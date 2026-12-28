@@ -8,7 +8,7 @@ from mcp import Client, StdioServerParameters
 
 from fin_analysis.errors import FinAnalysisError
 from fin_analysis.mcp_server import create_server
-from tests.support import ServiceTestCase, news
+from tests.support import ServiceTestCase, fetched, news
 
 
 class McpServerTests(ServiceTestCase, unittest.IsolatedAsyncioTestCase):
@@ -17,13 +17,13 @@ class McpServerTests(ServiceTestCase, unittest.IsolatedAsyncioTestCase):
             return await client.call_tool(tool, arguments)
 
     async def test_get_news(self) -> None:
-        self.finnhub.return_value = [news()]
+        self.finnhub.return_value = fetched(news())
         result = await self.call("get_news", symbol="aapl")
         self.assertFalse(result.is_error)
         self.assertEqual(result.structured_content["news"][0]["title"], "Apple beats estimates")
 
     async def test_report_fetches_on_demand(self) -> None:
-        self.finnhub.return_value = [news()]
+        self.finnhub.return_value = fetched(news())
         result = await self.call("get_sentiment_report", symbol="AAPL", days=3)
         self.assertEqual(result.structured_content["total_news"], 1)
         self.assertEqual(result.structured_content["overall_sentiment"], "positive")

@@ -10,8 +10,9 @@ import schedule
 from . import keys
 from .core.collector import FETCHERS, NewsCollector
 from .core.db import NewsDatabase
+from .core.relevance import build_matcher, company_terms
 from .core.symbols import normalize_symbol
-from .core.times import db_to_iso
+from .core.times import dates_within, db_to_iso
 from .errors import FinAnalysisError
 from .paths import default_config_path
 
@@ -35,6 +36,7 @@ def _article(row: Dict[str, Any]) -> Dict[str, Any]:
         "url": row["url"],
         "source": row["source"],
         "published_at": db_to_iso(row["publish_time"]),
+        "mentioned_in": row["mentioned_in"],
         "sentiment_score": round(row["sentiment_score"] or 0.0, 3),
         "sentiment_label": row["sentiment_label"],
     }
@@ -136,17 +138,45 @@ class StockNewsAnalyzer:
             self._raise_if_all_failed(sources)
         return sources, rows
 
+    def _select_relevant(self, symbol: str, rows: list[Dict[str, Any]], include_unrelated: bool = False):
+        """Drop articles that never mention the company, and describe what was dropped.
+
+        Without a known name only the ticker could match, which would hide real news,
+        so nothing is dropped in that case.
+        """
+        company = NewsDatabase(self.db_path).get_company(symbol)
+        name = company["name"] if company else None
+        extra = self.config.get("aliases", {}).get(symbol, [])
+        terms = company_terms(symbol, name, extra)
+        matcher = build_matcher(symbol, name, extra)
+        marked = [{**row, "mentioned_in": matcher(row["title"], row["content"])} for row in rows]
+        related = [row for row in marked if row["mentioned_in"]]
+        filtered = bool(terms) and not include_unrelated
+        relevance = {
+            "filtered": filtered,
+            "matched_terms": [symbol, *terms],
+            "unrelated_news": len(marked) - len(related),
+        }
+        return (related if filtered else marked), relevance
+
     def get_news(
-        self, symbol: str, days: int = 7, limit: int = 20, max_age_minutes: int = DEFAULT_MAX_AGE_MINUTES
+        self,
+        symbol: str,
+        days: int = 7,
+        limit: int = 20,
+        max_age_minutes: int = DEFAULT_MAX_AGE_MINUTES,
+        include_unrelated: bool = False,
     ) -> Dict[str, Any]:
         symbol = normalize_symbol(symbol)
         _check_range("days", days, 1, MAX_DAYS)
         _check_range("limit", limit, 1, MAX_NEWS_LIMIT)
         sources, rows = self._refresh_and_load(symbol, days, max_age_minutes)
+        rows, relevance = self._select_relevant(symbol, rows, include_unrelated)
         return {
             "symbol": symbol,
             "period_days": days,
             "sources": sources,
+            "relevance": relevance,
             "total_news": len(rows),
             "news": [_article(row) for row in rows[:limit]],
         }
@@ -158,7 +188,8 @@ class StockNewsAnalyzer:
         symbol = normalize_symbol(symbol)
         _check_range("days", days, 1, MAX_DAYS)
         sources, rows = self._refresh_and_load(symbol, days, max_age_minutes)
-        return {**self._summarize(symbol, days, rows), "sources": sources}
+        rows, relevance = self._select_relevant(symbol, rows)
+        return {**self._summarize(symbol, days, rows), "relevance": relevance, "sources": sources}
 
     def run_collection_cycle(self) -> None:
         for sym in self.config.get("stocks", []):
@@ -180,8 +211,16 @@ class StockNewsAnalyzer:
                 f"No news has been collected for {symbol}. Run `fin-analysis collect --symbols {symbol}` first.",
                 "NOT_COLLECTED",
             )
-        last_success = {p: db_to_iso(c["collected_at"]) if c else None for p, c in collections.items()}
-        return {**self._summarize(symbol, days, rows), "last_success_at": last_success}
+        sources = {
+            provider: {
+                "last_success_at": db_to_iso(c["collected_at"]),
+                "window_days": c["window_days"],
+                "incomplete_dates": dates_within(c["incomplete_dates"], days),
+            } if c else {"last_success_at": None}
+            for provider, c in collections.items()
+        }
+        rows, relevance = self._select_relevant(symbol, rows)
+        return {**self._summarize(symbol, days, rows), "relevance": relevance, "sources": sources}
 
     @staticmethod
     def _summarize(symbol: str, days: int, rows: list[Dict[str, Any]]) -> Dict[str, Any]:

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
 
 _DB_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -24,3 +24,9 @@ def from_db(value: str) -> datetime:
 
 def db_to_iso(value: Optional[str]) -> Optional[str]:
     return value[:19].replace(" ", "T") + "Z" if value else None
+
+
+def dates_within(dates: List[str], days: int) -> List[str]:
+    """Keep the YYYY-MM-DD dates that fall inside a look-back window."""
+    first = (utc_now() - timedelta(days=days)).date().isoformat()
+    return [d for d in dates if d >= first]
