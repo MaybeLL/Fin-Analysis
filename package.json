@@ -1,6 +1,6 @@
 {
   "name": "fin-analysis",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "US stock prices, fundamentals, earnings, and news as a JSON CLI for AI agents, with a Claude Code skill.",
   "keywords": ["finance", "stocks", "market-data", "news", "sentiment", "cli", "agent", "claude-code", "skill"],
   "license": "MIT",
