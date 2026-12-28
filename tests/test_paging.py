@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
-from fin_analysis.core import providers
+from fin_analysis.core import finnhub, http
 from fin_analysis.errors import FinAnalysisError
 
 NOW = datetime(2026, 1, 10, 12, tzinfo=timezone.utc)
@@ -35,8 +35,8 @@ class FakeFinnhub:
 
 class FinnhubPagingTests(unittest.TestCase):
     def fetch(self, fake: FakeFinnhub):
-        with patch.object(providers.requests, "get", fake.get), patch.object(providers, "utc_now", return_value=NOW):
-            return providers.fetch_finnhub("NVDA", "k", 5)
+        with patch.object(http.requests, "get", fake.get), patch.object(finnhub, "utc_now", return_value=NOW):
+            return finnhub.fetch_news("NVDA", "k", 5)
 
     def test_quiet_stock_needs_one_request(self) -> None:
         fake = FakeFinnhub({8: 10, 9: 10})

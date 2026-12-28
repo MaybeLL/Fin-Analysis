@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
 
 _DB_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -30,3 +30,7 @@ def dates_within(dates: List[str], days: int) -> List[str]:
     """Keep the YYYY-MM-DD dates that fall inside a look-back window."""
     first = (utc_now() - timedelta(days=days)).date().isoformat()
     return [d for d in dates if d >= first]
+
+
+def dates_between(first: date, last: date) -> List[str]:
+    return [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]

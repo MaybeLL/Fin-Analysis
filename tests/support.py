@@ -10,9 +10,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from fin_analysis.core import collector
+from fin_analysis.context import load_context
+from fin_analysis.core import collector, finnhub
 from fin_analysis.core.models import FetchResult, NewsItem
-from fin_analysis.service import StockNewsAnalyzer
+from fin_analysis.news import NewsService
 
 
 def news(title: str = "Apple beats estimates", url: str = "https://example.com/1") -> NewsItem:
@@ -40,9 +41,10 @@ class ServiceTestCase(unittest.TestCase):
         self.alpha_vantage = Mock(return_value=fetched())
         self.finnhub = Mock(return_value=fetched())
         self.start(patch.dict(collector.FETCHERS, {"alpha_vantage": self.alpha_vantage, "finnhub": self.finnhub}))
-        self.company_name = Mock(return_value="Apple Inc.")
-        self.start(patch.object(collector, "fetch_company_name", self.company_name))
-        self.service = StockNewsAnalyzer()
+        self.profile = Mock(return_value={"name": "Apple Inc.", "currency": "USD"})
+        self.start(patch.object(finnhub, "fetch_profile", self.profile))
+        self.context = load_context()
+        self.service = NewsService(self.context)
 
     def start(self, patcher) -> None:
         patcher.start()

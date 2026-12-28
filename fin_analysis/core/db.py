@@ -8,10 +8,10 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional
 
 from ..paths import default_db_path
 from .models import NewsItem
-from .symbols import normalize_symbol
+from .validation import normalize_symbol
 from .times import to_db, utc_now
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _CREATE_NEWS = """
     CREATE TABLE news (
@@ -50,11 +50,20 @@ _CREATE_COLLECTIONS = """
         PRIMARY KEY (stock_symbol, provider)
     )
 """
-_CREATE_COMPANIES = """
-    CREATE TABLE companies (
-        stock_symbol TEXT PRIMARY KEY,
-        name TEXT
+# Latest response per kind of market data, stored as JSON.
+_CREATE_CACHE = """
+    CREATE TABLE cache (
+        kind TEXT NOT NULL,
+        stock_symbol TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        fetched_at DATETIME NOT NULL,
+        PRIMARY KEY (kind, stock_symbol)
     )
+"""
+# Version 2 stored only names; dating them in the past gets the full profile fetched soon.
+_COPY_COMPANIES = """
+    INSERT INTO cache (kind, stock_symbol, payload, fetched_at)
+    SELECT 'profile', stock_symbol, json_object('name', name), '2000-01-01 00:00:00' FROM companies
 """
 _COPY_OLD_NEWS = """
     INSERT OR REPLACE INTO news
@@ -65,7 +74,7 @@ _COPY_OLD_NEWS = """
 """
 
 
-class NewsDatabase:
+class Database:
     def __init__(self, db_path: Optional[str] = None):
         self.db_path = db_path or default_db_path()
         self.init_database()
@@ -88,12 +97,17 @@ class NewsDatabase:
             conn.execute("BEGIN IMMEDIATE")
             if self._version(conn) >= SCHEMA_VERSION:  # another process got here first
                 return
-            if self._version(conn) == 0:
+            version = self._version(conn)
+            if version == 0:
                 self._create_news(conn)
-            # Version 1 did not record gaps; dropping its log only forces a refetch.
-            conn.execute("DROP TABLE IF EXISTS collections")
-            conn.execute(_CREATE_COLLECTIONS)
-            conn.execute(_CREATE_COMPANIES)
+            if version < 2:
+                # Version 1 did not record gaps; dropping its log only forces a refetch.
+                conn.execute("DROP TABLE IF EXISTS collections")
+                conn.execute(_CREATE_COLLECTIONS)
+            conn.execute(_CREATE_CACHE)
+            if version == 2:
+                conn.execute(_COPY_COMPANIES)
+                conn.execute("DROP TABLE companies")
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     @staticmethod
@@ -187,18 +201,20 @@ class NewsDatabase:
             ).fetchone()
         return {**dict(row), "incomplete_dates": json.loads(row["incomplete_dates"])} if row else None
 
-    def save_company(self, stock_symbol: str, name: Optional[str]) -> None:
-        """Store a looked-up name; None records that the provider knows no name."""
+    def save_cached(self, kind: str, stock_symbol: str, payload: Dict[str, Any]) -> str:
+        """Store the latest payload and return its timestamp."""
+        fetched_at = to_db(utc_now())
         with self._transaction() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO companies (stock_symbol, name) VALUES (?, ?)",
-                (normalize_symbol(stock_symbol), name),
+                "INSERT OR REPLACE INTO cache (kind, stock_symbol, payload, fetched_at) VALUES (?, ?, ?, ?)",
+                (kind, normalize_symbol(stock_symbol), json.dumps(payload), fetched_at),
             )
+        return fetched_at
 
-    def get_company(self, stock_symbol: str) -> Optional[Dict[str, Any]]:
-        """Return the stored lookup, or None if the company was never looked up."""
+    def get_cached(self, kind: str, stock_symbol: str) -> Optional[Dict[str, Any]]:
         with self._transaction() as conn:
             row = conn.execute(
-                "SELECT name FROM companies WHERE stock_symbol = ?", (normalize_symbol(stock_symbol),)
+                "SELECT payload, fetched_at FROM cache WHERE kind = ? AND stock_symbol = ?",
+                (kind, normalize_symbol(stock_symbol)),
             ).fetchone()
-        return dict(row) if row else None
+        return {"payload": json.loads(row["payload"]), "fetched_at": row["fetched_at"]} if row else None
