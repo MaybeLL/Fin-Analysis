@@ -40,6 +40,7 @@ export function useHarness(config: Json = {}, keys = { finnhub: "fh-key", alphaV
     harness.count = (name) => harness.calls.filter((call) => call === name).length;
     Object.assign(process.env, {
       FIN_ANALYSIS_HOME: harness.home,
+      SEC_USER_AGENT: "Fin Analysis Tests test@example.org",
       FINNHUB_API_KEY: keys.finnhub, // set even when empty, so a developer's .env is ignored
       ALPHA_VANTAGE_API_KEY: keys.alphaVantage,
     });

@@ -1,7 +1,7 @@
 {
   "name": "fin-analysis",
-  "version": "0.5.0",
-  "description": "US stock prices, fundamentals, earnings, news, short interest, and macro data as a JSON CLI for AI agents, with a Claude Code skill.",
+  "version": "0.6.0",
+  "description": "US stock prices, fundamentals, earnings, SEC filings, news, short interest, and macro data as a JSON CLI for AI agents, with a Claude Code skill.",
   "keywords": ["finance", "stocks", "market-data", "news", "sentiment", "cli", "agent", "claude-code", "skill"],
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/MaybeLL/Fin-Analysis.git" },
