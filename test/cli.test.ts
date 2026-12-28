@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { describe, test } from "node:test";
+import { beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { COMMANDS, main } from "../src/cli.js";
@@ -130,6 +131,15 @@ describe("the installed program", () => {
 
 describe("install-skill", () => {
   const h = useHarness();
+  beforeEach(() => {
+    process.env["HOME"] = process.env["USERPROFILE"] = h.home;
+    assert.equal(homedir(), h.home);
+    for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR"]) {
+      delete process.env[key];
+    }
+  });
+  const folder = (agent: string) => join(h.home, agent, "skills", "fin-analysis");
+  const shared = () => folder(".agents");
   const target = () => join(h.home, "skills", "fin-analysis", "SKILL.md");
   const install = (...argv: string[]) => h.cli("install-skill", "--dir", join(h.home, "skills"), ...argv);
 
@@ -160,21 +170,102 @@ describe("install-skill", () => {
     mkdirSync(join(h.home, "skills"));
     writeFileSync(join(source, "SKILL.md"), "original");
     const folder = join(h.home, "skills", "fin-analysis");
-    symlinkSync(source, folder);
+    symlinkSync(source, folder, "junction");
     assert.equal((await install()).result["code"], "SKILL_MODIFIED");
     assert.equal((await install("--force")).code, 0);
     assert.ok(!lstatSync(folder).isSymbolicLink());
     assert.equal(readFileSync(join(source, "SKILL.md"), "utf8"), "original");
   });
 
-  test("the user directory follows CLAUDE_CONFIG_DIR", async () => {
-    process.env["CLAUDE_CONFIG_DIR"] = join(h.home, "claude");
-    try {
-      const { result } = await h.cli("install-skill");
-      assert.equal(result["path"], join(h.home, "claude", "skills", "fin-analysis", "SKILL.md"));
-    } finally {
-      delete process.env["CLAUDE_CONFIG_DIR"];
+  test("a single shared install links detected agents and repairs missing links on rerun", async () => {
+    const agents = [".claude", ".codex", ".cursor", ".gemini", ".config/opencode", ".pi/agent", ".qwen"];
+    for (const agent of agents) mkdirSync(join(h.home, agent), { recursive: true });
+    const { code, result } = await h.cli("install-skill");
+    assert.deepEqual([code, result["action"], result["path"]], [0, "installed", join(shared(), "SKILL.md")]);
+    assert.deepEqual(result["warnings"], []);
+    assert.deepEqual(result["links"].sort(), agents.map(folder).sort());
+    assert.ok(!lstatSync(shared()).isSymbolicLink());
+    for (const agent of agents) {
+      assert.ok(lstatSync(folder(agent)).isSymbolicLink());
+      assert.equal(realpathSync(folder(agent)), realpathSync(shared()));
     }
+    unlinkSync(folder(".cursor"));
+    const again = (await h.cli("install-skill")).result;
+    assert.deepEqual([again["action"], again["links"], again["warnings"]], ["unchanged", agents.map(folder), []]);
+    assert.equal(realpathSync(folder(".cursor")), realpathSync(shared()));
+  });
+
+  test("agent overrides affect links only, absent agents are left alone", async () => {
+    process.env["CLAUDE_CONFIG_DIR"] = join(h.home, "claude");
+    process.env["CODEX_HOME"] = join(h.home, "codex");
+    process.env["XDG_CONFIG_HOME"] = join(h.home, "xdg");
+    mkdirSync(join(h.home, "xdg", "opencode"), { recursive: true });
+    const { result } = await h.cli("install-skill");
+    assert.equal(result["path"], join(shared(), "SKILL.md"));
+    assert.deepEqual(result["links"], ["claude", "codex", "xdg/opencode"].map(folder));
+    for (const agent of [".claude", ".codex", ".cursor", ".gemini", ".pi", ".qwen"]) {
+      assert.ok(!existsSync(join(h.home, agent)));
+    }
+  });
+
+  test("only intact managed copies become links, even with --force", async () => {
+    for (const agent of [".claude", ".codex", ".cursor"]) installSkill(join(h.home, agent, "skills"), false, "old");
+    writeFileSync(join(folder(".codex"), "SKILL.md"), "my edits");
+    writeFileSync(join(folder(".cursor"), "extra"), "extra");
+    mkdirSync(folder(".gemini"), { recursive: true });
+    writeFileSync(join(folder(".gemini"), "SKILL.md"), "unmanaged");
+    const { result } = await h.cli("install-skill", "--force");
+    assert.deepEqual(result["links"], [folder(".claude")]);
+    assert.equal(result["warnings"].length, 3);
+    assert.equal(realpathSync(folder(".claude")), realpathSync(shared()));
+    assert.equal(readFileSync(join(folder(".claude"), "SKILL.md"), "utf8"), bundledSkill());
+    assert.equal(readFileSync(join(folder(".codex"), "SKILL.md"), "utf8"), "my edits");
+    assert.equal(readFileSync(join(folder(".cursor"), "extra"), "utf8"), "extra");
+    assert.equal(readFileSync(join(folder(".gemini"), "SKILL.md"), "utf8"), "unmanaged");
+  });
+
+  test("unrelated links and failed agent installs do not prevent other links", async () => {
+    mkdirSync(join(h.home, ".claude", "skills"), { recursive: true });
+    mkdirSync(join(h.home, "elsewhere"));
+    symlinkSync(join(h.home, "elsewhere"), folder(".claude"), "junction");
+    mkdirSync(join(h.home, ".codex"));
+    writeFileSync(join(h.home, ".codex", "skills"), "keep me");
+    mkdirSync(join(h.home, ".cursor"));
+    const { result } = await h.cli("install-skill");
+    assert.deepEqual(result["links"], [folder(".cursor")]);
+    assert.equal(result["warnings"].length, 2);
+    assert.equal(realpathSync(folder(".claude")), realpathSync(join(h.home, "elsewhere")));
+    assert.equal(readFileSync(join(h.home, ".codex", "skills"), "utf8"), "keep me");
+  });
+
+  test("the agent skills directory may already point at the shared directory", async () => {
+    mkdirSync(join(h.home, ".agents", "skills"), { recursive: true });
+    mkdirSync(join(h.home, ".claude"));
+    symlinkSync(join(h.home, ".agents", "skills"), join(h.home, ".claude", "skills"), "junction");
+    const { result } = await h.cli("install-skill");
+    assert.deepEqual([result["links"], result["warnings"]], [[], []]);
+    assert.ok(!lstatSync(shared()).isSymbolicLink());
+  });
+
+  test("project and explicit installs do not manage any user links", async () => {
+    mkdirSync(join(h.home, ".codex"));
+    await install();
+    const project = spawnSync(process.execPath, [BIN, "install-skill", "--project"], { cwd: h.home, encoding: "utf8" });
+    assert.equal(project.status, 0);
+    assert.equal(realpathSync(JSON.parse(project.stdout).path), realpathSync(join(folder(".claude"), "SKILL.md")));
+    assert.ok(!existsSync(shared()));
+    assert.ok(!existsSync(folder(".codex")));
+  });
+
+  test("the shared install never writes through a file symlink", { skip: process.platform === "win32" }, async () => {
+    const original = join(h.home, "original");
+    writeFileSync(original, "keep me");
+    mkdirSync(shared(), { recursive: true });
+    symlinkSync(original, join(shared(), "SKILL.md"));
+    assert.equal((await h.cli("install-skill")).result["code"], "SKILL_MODIFIED");
+    assert.equal((await h.cli("install-skill", "--force")).code, 0);
+    assert.equal(readFileSync(original, "utf8"), "keep me");
+    assert.equal(readFileSync(join(shared(), "SKILL.md"), "utf8"), bundledSkill());
   });
 
   test("an unwritable location is a clear error", async () => {

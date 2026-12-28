@@ -26,7 +26,7 @@ import { getMacro, MACRO_MAX_AGE } from "./macro.js";
 import { collectNews, getNews, getSentimentReport, getStoredReport, NEWS_MAX_AGE, type SourceStatus } from "./news.js";
 import { getQuote, QUOTE_MAX_AGE } from "./quotes.js";
 import { getShortInterest, SHORT_INTEREST_MAX_AGE } from "./short-interest.js";
-import { installSkill, projectSkillsDir, userSkillsDir } from "./skill.js";
+import { installSkill, projectSkillsDir } from "./skill.js";
 import { getStatements, STATEMENTS_MAX_AGE } from "./statements.js";
 
 interface Option {
@@ -248,16 +248,16 @@ export const COMMANDS: Record<string, Command> = {
   },
   "install-skill": {
     usage: "",
-    help: "Install or update the bundled Claude Code skill.",
+    help: "Install the shared skill in ~/.agents/skills and link it to detected agents.",
     options: {
-      project: { help: "Install into ./.claude/skills instead of the user's." },
-      dir: { value: "PATH", help: "Install into this skills directory, e.g. for another agent." },
-      force: { help: "Replace a copy that was changed by hand." },
+      project: { help: "Install only in ./.claude/skills." },
+      dir: { value: "PATH", help: "Install only in this skills directory, without linking agents." },
+      force: { help: "Replace edits at the install destination. Conflicting agent entries are kept." },
     },
     run: (args) => {
       const dir = args.text("dir");
       if (dir !== undefined && args.flag("project")) throw badInput("Use either --project or --dir, not both.");
-      return installSkill(dir ?? (args.flag("project") ? projectSkillsDir() : userSkillsDir()), args.flag("force"));
+      return installSkill(args.flag("project") ? projectSkillsDir() : dir, args.flag("force"));
     },
   },
   config: {

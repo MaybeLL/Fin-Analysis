@@ -2,7 +2,7 @@
 
 这个命令行工具提供美股行情、基本面、业绩、历史股价、SEC 公告、财务报表、内部人交易、新闻、做空持仓和美国宏观数据。它负责提供带来源和时间的数据，判断交给使用者或大模型。
 
-每个命令都向 stdout 输出一个 JSON 对象，诊断信息走 stderr，失败时返回非零退出码，方便 AI agent 和脚本直接调用。附带 Claude Code skill。
+每个命令都向 stdout 输出一个 JSON 对象，诊断信息走 stderr，失败时返回非零退出码，方便 AI agent 和脚本直接调用。附带可供多个 Agent 共用的 Skill。
 
 ## 安装
 
@@ -12,7 +12,7 @@
 npm install -g fin-analysis
 fin-analysis macro cpi       # 免 Key，直接查询美国通胀
 fin-analysis init            # 行情、新闻、历史股价等命令需要 API key
-fin-analysis install-skill   # 可选：安装配套的 Claude Code skill
+fin-analysis install-skill   # 可选：安装共享 Skill 并为已检测到的 Agent 创建软链接
 ```
 
 `short-interest` 和 `macro` 可直接使用。SEC EDGAR 需要声明联系人，详见下文。其余数据源可免费申请 API key。
@@ -20,13 +20,26 @@ fin-analysis install-skill   # 可选：安装配套的 Claude Code skill
 - [Finnhub](https://finnhub.io/register)：行情、基本面、业绩、新闻
 - [Alpha Vantage](https://www.alphavantage.co/support/#api-key)：只用于历史股价，每天 25 次
 
-## 在 Claude Code 中使用
+## 在多个 Agent 中使用
 
-`install-skill` 把 skill 安装到 `~/.claude/skills/fin-analysis`。重启会话后直接提问即可，例如“对比 NVDA 和 AMD 的估值和增长”。
+运行 `fin-analysis install-skill` 会把 Skill 安装到 `~/.agents/skills/fin-analysis/SKILL.md`。每次升级 CLI 或新增 Agent 后，重跑这条命令就能更新共享文件并补齐链接。重新打开 Agent 会话后，可以直接提问，例如“对比 NVDA 和 AMD 的估值和增长”。
 
-- 升级本工具后再运行一次 `fin-analysis install-skill`，即可同步更新 skill。
-- 如果你手动改过已安装的 skill，命令会报 `SKILL_MODIFIED` 而不覆盖；加 `--force` 才会替换。
-- `--project` 只为当前项目安装（`./.claude/skills`）；`--dir <目录>` 安装到其他 agent 的 skills 目录。
+命令会检查以下配置目录，在已有目录的 `skills/fin-analysis` 处创建指向共享目录的软链接（Windows 使用目录联接）。显式指定的 Agent 配置目录优先。
+
+| Agent | 默认配置目录 | 可选配置 |
+|---|---|---|
+| Claude Code | `~/.claude` | `CLAUDE_CONFIG_DIR` |
+| Codex | `~/.codex` | `CODEX_HOME` |
+| Cursor | `~/.cursor` | |
+| Gemini CLI | `~/.gemini` | |
+| OpenCode | `~/.config/opencode` | `OPENCODE_CONFIG_DIR` 或 `$XDG_CONFIG_HOME/opencode` |
+| Pi | `~/.pi/agent` | `PI_CODING_AGENT_DIR` |
+| Qwen Code | `~/.qwen` | |
+
+JSON 中的 `path` 指向共享文件，`action` 表示文件是否发生变化，`links` 列出已就绪的链接，`warnings` 说明哪些入口没能链接。旧版安装的完整、未修改副本会自动换成链接。如果某个 Agent 的副本有手动修改、额外文件或指向其他位置，安装器会保留它。可以先备份并移走该入口，再运行安装命令。
+
+- 修改过共享文件后，更新会返回 `SKILL_MODIFIED`。加 `--force` 可覆盖安装目标，仍会保留各 Agent 目录里的冲突项。
+- `--project` 只安装到当前项目的 `./.claude/skills`，`--dir <目录>` 只安装到指定目录。这两种方式都不创建用户级链接。
 
 ## 命令
 
