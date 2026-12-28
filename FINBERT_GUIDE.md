@@ -45,7 +45,7 @@ pip install transformers torch
 ### 启用FinBERT
 ```bash
 # 确保配置文件中 use_finbert: true
-python stock_news_analyzer.py --once
+fin-analysis collect
 ```
 
 ### 禁用FinBERT
@@ -88,7 +88,7 @@ python test_finbert.py
 ```bash
 # 手动指定镜像源
 export HF_ENDPOINT=https://hf-mirror.com
-python stock_news_analyzer.py --once
+fin-analysis collect
 ```
 
 ### 内存不足

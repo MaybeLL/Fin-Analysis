@@ -1,17 +1,14 @@
 __version__ = "0.3.0"
 
-from .service import StockNewsAnalyzer
-from .core.analyzer import NewsAnalyzer
-from .core.db import NewsDatabase
-from .core.collector import NewsCollector
-from .core.models import NewsItem
+from .context import Context, load_context
+from .errors import FinAnalysisError
+from .news import NewsService
 
 __all__ = [
     "__version__",
-    "StockNewsAnalyzer",
-    "NewsAnalyzer",
-    "NewsDatabase",
-    "NewsCollector",
-    "NewsItem",
+    "Context",
+    "FinAnalysisError",
+    "NewsService",
+    "load_context",
 ]
 

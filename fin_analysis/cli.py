@@ -12,8 +12,10 @@ Examples:
   fin-analysis report AAPL --days 7
   fin-analysis collect --symbols AAPL TSLA
   fin-analysis download-model
+  fin-analysis quote AAPL
+  fin-analysis fundamentals AAPL
+  fin-analysis earnings AAPL
   fin-analysis news AAPL --days 3
-  fin-analysis serve                      # MCP server over stdio
 """
 
 from __future__ import annotations
@@ -25,10 +27,12 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any, Dict, List
 
-from . import __version__, keys
-from .core.db import NewsDatabase
-from .core.symbols import normalize_symbol
+from . import __version__, earnings, fundamentals, keys, quotes
+from .context import load_context
+from .core.db import Database
+from .core.validation import normalize_symbol
 from .errors import FinAnalysisError
+from .news import NewsService
 from .paths import default_config_path, default_db_path, default_model_cache_dir
 
 METHODS = ("auto", "finbert", "lightweight")
@@ -120,30 +124,34 @@ def cmd_analyze(args: argparse.Namespace) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    from .service import StockNewsAnalyzer
-
     with stdout_to_stderr():
-        analyzer = StockNewsAnalyzer(config_file=args.config, db_path=args.db)
-        report = analyzer.generate_analysis_report(args.symbol, args.days)
+        news = NewsService(load_context(args.config, args.db))
+        if args.offline:
+            report = news.stored_report(args.symbol, args.days)
+        else:
+            report = news.get_sentiment_report(args.symbol, args.days, args.max_age)
 
     _emit(report)
     return 0
 
 
 def cmd_news(args: argparse.Namespace) -> int:
-    from .service import StockNewsAnalyzer
-
     with stdout_to_stderr():
-        analyzer = StockNewsAnalyzer(config_file=args.config, db_path=args.db)
-        result = analyzer.get_news(args.symbol, args.days, args.limit, args.max_age, args.include_unrelated)
+        news = NewsService(load_context(args.config, args.db))
+        result = news.get_news(args.symbol, args.days, args.limit, args.max_age, args.include_unrelated)
 
     _emit(result)
     return 0
 
 
+def cmd_market_data(args: argparse.Namespace) -> int:
+    _emit(args.query(load_context(args.config, args.db), args.symbol, args.max_age))
+    return 0
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     keys.load_dotenv()
-    db = NewsDatabase(args.db)
+    db = Database(args.db)
     to_env = bool(args.env or args.env_file)
     env_path = Path(args.env_file) if args.env_file else (Path.cwd() / ".env")
 
@@ -175,31 +183,23 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 def cmd_collect(args: argparse.Namespace) -> int:
-    from .service import StockNewsAnalyzer
-
-    with stdout_to_stderr():
-        analyzer = StockNewsAnalyzer(config_file=args.config, db_path=args.db)
+    context = load_context(args.config, args.db)
 
     # First-run convenience: if keys are missing and we're on a TTY, offer to enter
     # them now. Never blocks a non-TTY (agent) invocation.
-    db = NewsDatabase(args.db)
-    missing = [p for p, (val, _s) in keys.resolve_all(analyzer.config, db).items() if val is None]
+    missing = [p for p in keys.PROVIDERS if context.api_key(p) is None]
     if missing and _is_tty() and not args.no_input:
-        entries = _prompt_keys(db, analyzer.config, missing)
-        if entries:
-            _persist_keys(entries, db, False, Path.cwd() / ".env")
-            with stdout_to_stderr():
-                analyzer = StockNewsAnalyzer(config_file=args.config, db_path=args.db)
+        entries = _prompt_keys(context.db, context.config, missing)
+        _persist_keys(entries, context.db, False, Path.cwd() / ".env")
 
     with stdout_to_stderr():
-        if args.method:
-            analyzer.set_analysis_method(args.method)
-        symbols = [normalize_symbol(sym) for sym in args.symbols or analyzer.config.get("stocks", [])]
+        news = NewsService(context, args.method or "auto")
+        symbols = [normalize_symbol(sym) for sym in args.symbols or context.config.get("stocks", [])]
         sources: Dict[str, Any] = {}
         failures: Dict[str, FinAnalysisError] = {}
         for sym in symbols:
             try:
-                sources[sym] = analyzer.collect_news_for_stock(sym)
+                sources[sym] = news.collect(sym)
             except FinAnalysisError as e:
                 failures[sym] = e
 
@@ -208,7 +208,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
         "collected": collected,
         "total": sum(collected.values()),
         "sources": sources,
-        "db": analyzer.db_path or default_db_path(),
+        "db": context.db.db_path,
     }
     if failures:
         first = next(iter(failures.values()))
@@ -249,34 +249,22 @@ def cmd_download_model(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_serve(args: argparse.Namespace) -> int:
-    from .mcp_server import main as serve_main
-
-    return serve_main()
-
-
 def cmd_config(args: argparse.Namespace) -> int:
-    from .service import StockNewsAnalyzer
-
+    context = load_context(args.config, args.db)
     if args.init:
-        with stdout_to_stderr():
-            analyzer = StockNewsAnalyzer(config_file=args.config, db_path=args.db)
-        _emit({"ok": True, "config": analyzer.config_file, "action": "initialized"})
+        _emit({"ok": True, "config": context.config_path, "action": "initialized"})
         return 0
 
-    # Default / --show: load config and print it with masked secrets + key sources.
-    with stdout_to_stderr():
-        analyzer = StockNewsAnalyzer(config_file=args.config, db_path=args.db)
-        db = NewsDatabase(args.db)
-    resolved = keys.resolve_all(analyzer.config, db)
+    # Default / --show: print the config with masked secrets + key sources.
+    resolved = keys.resolve_all(context.config, context.db)
 
-    cfg = json.loads(json.dumps(analyzer.config))  # deep copy
+    cfg = json.loads(json.dumps(context.config))  # deep copy
     cfg["api_keys"] = {p: keys.mask(val) for p, (val, _s) in resolved.items()}
     key_sources = {p: {"source": src, "value": keys.mask(val)} for p, (val, src) in resolved.items()}
 
     _emit({
-        "config_path": analyzer.config_file,
-        "db": analyzer.db_path or default_db_path(),
+        "config_path": context.config_path,
+        "db": context.db.db_path,
         "api_keys": key_sources,
         "config": cfg,
     })
@@ -290,7 +278,7 @@ def cmd_config(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fin-analysis",
-        description="Financial news sentiment analysis CLI (JSON output for agents).",
+        description="US stock prices, fundamentals, earnings, and news (JSON output for agents).",
     )
     parser.add_argument("--version", action="version", version=f"fin-analysis {__version__}")
 
@@ -304,9 +292,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_analyze.set_defaults(func=cmd_analyze)
 
     # report
-    p_report = sub.add_parser("report", help="Generate a sentiment report for a symbol from stored news.")
+    p_report = sub.add_parser("report", help="Summarize news sentiment for a symbol, fetching news when stored news is stale.")
     p_report.add_argument("symbol", help="Ticker symbol, e.g. AAPL.")
-    p_report.add_argument("--days", type=int, default=7)
+    p_report.add_argument("--days", type=int, default=7, help="Look-back window; more than 30 needs --offline.")
+    p_report.add_argument("--max-age", type=int, default=60, help="Reuse news fetched within this many minutes.")
+    p_report.add_argument("--offline", action="store_true", help="Use stored news only, without fetching.")
     p_report.add_argument("--config", default=None, help=f"Config file path (default: {default_config_path()}).")
     p_report.add_argument("--db", default=None, help=f"SQLite DB path (default: {default_db_path()}).")
     p_report.set_defaults(func=cmd_report)
@@ -321,6 +311,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_news.add_argument("--config", default=None)
     p_news.add_argument("--db", default=None)
     p_news.set_defaults(func=cmd_news)
+
+    # quote / fundamentals / earnings
+    for name, query, max_age, help_text in (
+        ("quote", quotes.get_quote, quotes.DEFAULT_MAX_AGE_MINUTES, "Print the latest price."),
+        ("fundamentals", fundamentals.get_fundamentals, fundamentals.DEFAULT_MAX_AGE_MINUTES,
+         "Print valuation, profitability, growth, and quarterly trends."),
+        ("earnings", earnings.get_earnings, earnings.DEFAULT_MAX_AGE_MINUTES,
+         "Print the next earnings date and recent results against estimates."),
+    ):
+        p_data = sub.add_parser(name, help=help_text)
+        p_data.add_argument("symbol", help="Ticker symbol, e.g. AAPL.")
+        p_data.add_argument("--max-age", type=int, default=max_age, help="Reuse data fetched within this many minutes.")
+        p_data.add_argument("--config", default=None)
+        p_data.add_argument("--db", default=None)
+        p_data.set_defaults(func=cmd_market_data, query=query)
 
     # collect
     p_collect = sub.add_parser("collect", help="Fetch news and store it with sentiment.")
@@ -344,10 +349,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl = sub.add_parser("download-model", help="Pre-download the FinBERT model (requires [finbert] extra).")
     p_dl.add_argument("--cache-dir", default=default_model_cache_dir())
     p_dl.set_defaults(func=cmd_download_model)
-
-    # serve
-    p_serve = sub.add_parser("serve", help="Run the MCP server over stdio.")
-    p_serve.set_defaults(func=cmd_serve)
 
     # config
     p_config = sub.add_parser("config", help="Show or initialize configuration.")

@@ -9,8 +9,10 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from fin_analysis.cli import main
+from fin_analysis.core import finnhub
 from fin_analysis.errors import FinAnalysisError
 from tests.support import ServiceTestCase, fetched, news
 
@@ -90,8 +92,24 @@ class CollectCommandTests(ServiceTestCase):
         self.assertEqual((code, result["total_news"]), (0, 1))
         code, result = self.run_cli("report", "aapl")
         self.assertEqual((code, result["total_news"]), (0, 1))
-        code, result = self.run_cli("report", "MSFT")
+        code, result = self.run_cli("report", "MSFT", "--offline")
         self.assertEqual((code, result["code"]), (1, "NOT_COLLECTED"))
+
+    def test_report_fetches_on_demand_unless_offline(self) -> None:
+        self.finnhub.return_value = fetched(news())
+        code, result = self.run_cli("report", "AAPL")
+        self.assertEqual((code, result["total_news"], result["overall_sentiment"]), (0, 1, "positive"))
+        self.assertEqual(result["sources"]["finnhub"]["status"], "ok")
+        self.run_cli("report", "AAPL", "--days", "90", "--offline")
+        self.finnhub.assert_called_once()
+
+    def test_market_data_commands(self) -> None:
+        with patch.object(finnhub, "_get", return_value={"c": 10.0, "t": 1798146000}):
+            code, result = self.run_cli("quote", "aapl")
+            self.assertEqual((code, result["price"]), (0, 10.0))
+            for command in ("fundamentals", "earnings"):
+                code, result = self.run_cli(command, "AAPL")
+                self.assertEqual((code, result["code"]), (1, "PROVIDER_ERROR"))
 
 
 if __name__ == "__main__":

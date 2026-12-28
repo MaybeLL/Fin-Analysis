@@ -3,10 +3,7 @@
 测试FinBERT情感分析功能
 """
 
-try:
-    from fin_analysis.core.analyzer import NewsAnalyzer
-except Exception:
-    from stock_news_analyzer import NewsAnalyzer
+from fin_analysis.core.analyzer import NewsAnalyzer
 
 def test_sentiment_analysis():
     """测试情感分析功能"""

@@ -1,16 +1,14 @@
 [project]
 name = "fin-analysis"
 version = "0.3.0"
-description = "Financial news sentiment analysis CLI and MCP server for AI agents."
+description = "US stock prices, fundamentals, earnings, and news as a JSON CLI for AI agents."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.10"
 license = { text = "MIT" }
-keywords = ["finance", "sentiment", "news", "cli", "mcp", "agent", "finbert"]
+keywords = ["finance", "sentiment", "news", "cli", "agent", "finbert"]
 dependencies = [
-    "mcp>=2.4,<3",
     "requests>=2.32",
     "textblob>=0.19",
-    "schedule>=1.2",
 ]
 
 [project.optional-dependencies]

@@ -1,16 +1,17 @@
 # fin-analysis
 
-一个美股新闻与情感分析工具，提供 CLI 和 MCP 两种用法。拉取目标公司的新闻、做情感分析、生成结构化报告。
+一个美股投资分析数据工具，以命令行（CLI）提供行情、基本面、业绩、新闻与情感分析。它负责提供带来源和时间的数据，判断交给使用者或大模型。
 
-**除 `serve` 外，所有子命令都把结果以 JSON 打印到 stdout，日志/进度输出到 stderr，失败时返回非零退出码** —— 因此可以被各种 AI Agent / 脚本直接 shell out 调用并解析结果。
+**所有子命令都把结果以 JSON 打印到 stdout，日志/进度输出到 stderr，失败时返回非零退出码** —— 因此可以被各种 AI Agent / 脚本直接 shell out 调用并解析结果。
 
 ## 功能特性
 
+- 📈 行情、估值与财务指标、业绩对比预期（Finnhub 免费额度即可）
 - 📰 多新闻源：Alpha Vantage、Finnhub
 - 🧠 情感分析：轻量关键词分析（默认，零额外依赖）+ 可选 FinBERT（本地 ML 模型）
 - 💾 SQLite 存储，按股票/时间聚合报告
 - 🤖 Agent 友好：`analyze` 可直接分析任意文本，无需 API key 或数据库
-- 🔌 MCP server（`serve`），供 Claude 等客户端直接调用
+- 🧩 附带 Claude Code skill
 
 ## 安装
 
@@ -52,7 +53,7 @@ uvx fin-analysis analyze "Apple beats earnings"
 ```
 
 维护者发布一个新版本后，用户可执行 `pipx upgrade fin-analysis` 或
-`uv tool upgrade fin-analysis` 升级。基础功能只要求 Python 3.11+；新闻采集
+`uv tool upgrade fin-analysis` 升级。基础功能只要求 Python 3.10+；新闻采集
 需要自行申请 Finnhub（或付费版 Alpha Vantage）的 API Key，FinBERT 是另行安装的可选功能。
 
 ### 可选：FinBERT（高级情感分析）
@@ -64,43 +65,18 @@ pipx install "fin-analysis[finbert]"      # 或 uv tool install "fin-analysis[fi
 fin-analysis download-model               # 下载 ProsusAI/finbert 到本地缓存
 ```
 
-## 在 Claude 中使用（MCP）
+## 在 Claude Code 中使用
 
-在仓库目录安装并注册到 Claude Code：
+在仓库目录安装命令、录入 key，再把 skill 链接到用户目录，之后在任何目录都能用：
 
 ```bash
 uv tool install .
-fin-analysis init                                              # 录入 API key
-claude mcp add --scope user fin-analysis -- fin-analysis serve
+fin-analysis init
+mkdir -p ~/.claude/skills
+ln -s "$PWD/.claude/skills/fin-analysis" ~/.claude/skills/fin-analysis
 ```
 
-其他 MCP 客户端把启动命令设为 `fin-analysis serve`（stdio）即可。提供两个工具：
-
-| 工具 | 用途 |
-|---|---|
-| `get_news` | 近期新闻：标题、摘要、链接、UTC 发布时间、粗略情感 |
-| `get_sentiment_report` | 情感汇总，适合多只股票横向比较 |
-
-两者默认复用 60 分钟内抓取过的结果，以节省免费额度；传 `max_age_minutes: 0` 强制刷新。单次最多回看 30 天。
-
-返回值中的 `sources` 说明每个数据源的状态：
-
-- `ok` / `cached`：抓取成功 / 复用近期结果
-- `error`：抓取失败，`code` 为 `RATE_LIMITED`、`INVALID_API_KEY`、`PLAN_REQUIRED`、`NETWORK_ERROR` 或 `PROVIDER_ERROR`
-- `skipped`：没有配置 API key
-
-**完整性**：Finnhub 单次最多返回约 250 条，热门股票会自动往前翻页（冷门股票仍只需 1 次请求）。单日新闻超过上限时无法取全，
-这些日期（UTC）会列在 `incomplete_dates` 中。
-
-**相关性**：数据源会混入没有提到该公司的文章。默认只返回并统计标题或摘要提到公司名或代码的文章，被排除的数量见
-`relevance.unrelated_news`；需要全部文章时传 `include_unrelated: true`（CLI 为 `--include-unrelated`）。查不到公司名时
-（例如 ETF）不过滤，`relevance.filtered` 为 `false`。可以在 `config.json` 中补充别名：
-
-```json
-{ "aliases": { "AAPL": ["iPhone", "Tim Cook"] } }
-```
-
-> 默认的情感分析只是关键词规则，无法理解复杂语境（例如“亏损收窄”），仅供参考。
+然后直接提问，例如“对比 NVDA 和 AMD 的估值和增长”。[SKILL.md](.claude/skills/fin-analysis/SKILL.md) 告诉 Claude 有哪些命令、怎样正确解读数据。
 
 ## 使用方法
 
@@ -112,20 +88,23 @@ fin-analysis init
 fin-analysis analyze "Apple beats earnings, stock surges to record high"
 fin-analysis analyze "shares plunge on weak guidance" --method lightweight
 
+# 现价 / 基本面 / 业绩
+fin-analysis quote AAPL
+fin-analysis fundamentals AAPL
+fin-analysis earnings AAPL
+
 # 查看近期新闻（超过 60 分钟未更新时自动抓取）
 fin-analysis news AAPL --days 3 --limit 10
 
-# 生成某股票的情感报告（只读已入库的新闻，不联网）
+# 新闻情感汇总（同样自动抓取；--offline 只读已入库的新闻，可超过 30 天）
 fin-analysis report AAPL --days 7
+fin-analysis report AAPL --days 90 --offline
 
 # 抓取新闻并入库（需要 API key，见下）
 fin-analysis collect --symbols AAPL TSLA
 
 # 下载 FinBERT 模型（需安装 [finbert] extra）
 fin-analysis download-model
-
-# 启动 MCP server（stdio）
-fin-analysis serve
 
 # 查看 / 初始化配置
 fin-analysis config --show
@@ -173,9 +152,35 @@ python -m fin_analysis analyze "..."
 失败时输出 `{"error": "...", "code": "..."}` 并返回非零退出码。`collect` 中只要有一只股票的所有数据源都失败，就返回 1，
 成功的部分仍会入库并列在 `collected` 中；只有部分数据源失败时返回 0，详情见 `sources`。
 
+## 如何解读数据
+
+只覆盖在美国上市的股票；ETF 只有行情和少量指标。
+
+**行情类数据**的 `source.status` 为 `stale` 时，表示刷新失败、返回的是 `fetched_at` 时的旧数据。部分数据在数据源中有歧义，
+会返回 `null` 并在 `warnings` 中说明原因：外国公司（如 TSM）的金额币种、多类股（如 BRK.B）的每股数据、银行的营收类指标。
+
+**新闻**单次最多回看 30 天，返回值中的 `sources` 说明每个数据源的状态：
+
+- `ok` / `cached`：抓取成功 / 复用近期结果
+- `error`：抓取失败，`code` 为 `RATE_LIMITED`、`INVALID_API_KEY`、`PLAN_REQUIRED`、`NETWORK_ERROR` 或 `PROVIDER_ERROR`
+- `skipped`：没有配置 API key
+
+**完整性**：Finnhub 单次最多返回约 250 条，热门股票会自动往前翻页（冷门股票仍只需 1 次请求）。单日新闻超过上限时无法取全，
+这些日期（UTC）会列在 `incomplete_dates` 中。
+
+**相关性**：数据源会混入没有提到该公司的文章。默认只返回并统计标题或摘要提到公司名或代码的文章，被排除的数量见
+`relevance.unrelated_news`；需要全部文章时加 `--include-unrelated`。查不到公司名时
+（例如 ETF）不过滤，`relevance.filtered` 为 `false`。可以在 `config.json` 中补充别名：
+
+```json
+{ "aliases": { "AAPL": ["iPhone", "Tim Cook"] } }
+```
+
+> 默认的情感分析只是关键词规则，无法理解复杂语境（例如“亏损收窄”），仅供参考。
+
 ## 配置与密钥
 
-`collect` / `news` / MCP 工具需要至少一个新闻源 API key（`analyze` / `report` 不需要）：
+行情类命令需要 Finnhub key，`collect` / `news` / `report` 需要至少一个新闻源 key（`analyze` / `report --offline` 不需要）：
 
 - [Finnhub API](https://finnhub.io/register)：推荐，只配这一个即可
 - [Alpha Vantage API](https://www.alphavantage.co/support/#api-key)：新闻接口现已改为付费，免费 key 会返回 `PLAN_REQUIRED`
@@ -209,8 +214,8 @@ python -m fin_analysis analyze "..."
     "alpha_vantage": "YOUR_ALPHA_VANTAGE_API_KEY",
     "finnhub": "YOUR_FINNHUB_API_KEY"
   },
-  "schedule": { "interval_hours": 4, "start_time": "09:00" },
-  "analysis": { "sentiment_threshold": 0.1, "max_news_per_stock": 50, "use_finbert": true }
+  "analysis": { "use_finbert": true },
+  "aliases": { "AAPL": ["iPhone"] }
 }
 ```
 
@@ -230,9 +235,7 @@ uv publish               # 发布到 PyPI（或 twine upload dist/*）
 ## 项目结构
 
 - `fin_analysis/`：核心包
-  - `cli.py`：CLI 入口（子命令，JSON 输出）
-  - `mcp_server.py`：MCP server（`serve`）
-  - `service.py`：编排（配置、抓取、报告、调度）
-  - `core/`：`analyzer.py`（情感）、`lexicon.py`（关键词规则）、`providers.py`（新闻源接口）、`relevance.py`（相关性判断）、`collector.py`（抓取与入库）、`db.py`（SQLite）、`models.py`
-  - `paths.py`：数据/配置/缓存路径
-- `stock_news_analyzer.py`：向后兼容的 CLI 薄 shim
+  - 入口：`cli.py`（子命令，JSON 输出）
+  - 查询：`quotes.py`、`fundamentals.py`、`earnings.py`、`news.py`，每类数据一个模块
+  - 共用：`context.py`（配置、数据库、密钥）、`caching.py`（缓存与失败回退）、`profiles.py`（公司名称与币种）、`keys.py`、`errors.py`、`paths.py`
+  - `core/`：`finnhub.py` / `alpha_vantage.py`（数据源接口）、`http.py`、`collector.py`（新闻抓取与入库）、`relevance.py`（相关性判断）、`analyzer.py` / `lexicon.py`（情感）、`db.py`（SQLite）
