@@ -78,5 +78,8 @@ jobs:
       - name: Build wheel and source distribution
         run: uv build
 
+      - name: Check that the wheel contains the skill
+        run: python -m zipfile -l dist/*.whl | grep -q "fin_analysis/skills/fin-analysis/SKILL.md"
+
       - name: Inspect build artifacts
         run: ls -lh dist/

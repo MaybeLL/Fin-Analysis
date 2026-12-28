@@ -11,6 +11,7 @@ Examples:
   fin-analysis init                       # interactively set API keys (stored in sqlite)
   fin-analysis report AAPL --days 7
   fin-analysis collect --symbols AAPL TSLA
+  fin-analysis install-skill              # teach Claude Code to use this CLI
   fin-analysis download-model
   fin-analysis quote AAPL
   fin-analysis fundamentals AAPL
@@ -28,7 +29,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any, Dict, List
 
-from . import __version__, earnings, fundamentals, history, keys, quotes
+from . import __version__, earnings, fundamentals, history, keys, quotes, skill
 from .context import load_context
 from .core.db import Database
 from .core.validation import normalize_symbol
@@ -256,6 +257,15 @@ def cmd_download_model(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_install_skill(args: argparse.Namespace) -> int:
+    if args.dir:
+        skills_dir = Path(args.dir)
+    else:
+        skills_dir = skill.project_skills_dir() if args.project else skill.user_skills_dir()
+    _emit(skill.install_skill(skills_dir, args.force))
+    return 0
+
+
 def cmd_config(args: argparse.Namespace) -> int:
     context = load_context(args.config, args.db)
     if args.init:
@@ -368,6 +378,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl = sub.add_parser("download-model", help="Pre-download the FinBERT model (requires [finbert] extra).")
     p_dl.add_argument("--cache-dir", default=default_model_cache_dir())
     p_dl.set_defaults(func=cmd_download_model)
+
+    # install-skill
+    p_skill = sub.add_parser("install-skill", help="Install or update the bundled Claude Code skill.")
+    where = p_skill.add_mutually_exclusive_group()
+    where.add_argument("--project", action="store_true", help="Install into ./.claude/skills instead of the user's.")
+    where.add_argument("--dir", default=None, help="Install into this skills directory, e.g. for another agent.")
+    p_skill.add_argument("--force", action="store_true", help="Replace a copy that was changed by hand.")
+    p_skill.set_defaults(func=cmd_install_skill)
 
     # config
     p_config = sub.add_parser("config", help="Show or initialize configuration.")
