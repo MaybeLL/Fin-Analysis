@@ -16,6 +16,7 @@ export interface Cached {
 /**
  * Return stored data if fresh, otherwise fetch it from the provider and store it.
  *
+ * Pass null for public endpoints to skip key resolution. Omitting the provider uses Finnhub.
  * When the fetch fails, older data is returned with status "stale" and the reason; the error
  * is thrown only when there is nothing to fall back to.
  */
@@ -24,8 +25,7 @@ export async function fetchCached(
   kind: string,
   symbol: string,
   maxAgeMinutes: number,
-  fetcher: Fetcher,
-  provider: Provider = "finnhub",
+  ...request: [fetcher: Fetcher, provider?: Provider] | [fetcher: (symbol: string) => Promise<Json>, provider: null]
 ): Promise<Cached> {
   const stored = context.db.getCached(kind, symbol);
   if (stored && isFresh(stored.fetchedAt, maxAgeMinutes)) {
@@ -33,7 +33,10 @@ export async function fetchCached(
   }
   let payload: Json;
   try {
-    payload = await fetcher(symbol, context.requireApiKey(provider));
+    const [fetcher, provider] = request;
+    payload = provider === null
+      ? await fetcher(symbol)
+      : await fetcher(symbol, context.requireApiKey(provider ?? "finnhub"));
   } catch (error) {
     if (!stored || !(error instanceof FinAnalysisError)) throw error;
     return {

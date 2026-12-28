@@ -20,8 +20,10 @@ import { getPriceHistory, HISTORY_MAX_AGE } from "./history.js";
 import type { Json } from "./json.js";
 import * as keys from "./keys.js";
 import type { Provider } from "./keys.js";
+import { getMacro, MACRO_MAX_AGE } from "./macro.js";
 import { collectNews, getNews, getSentimentReport, getStoredReport, NEWS_MAX_AGE, type SourceStatus } from "./news.js";
 import { getQuote, QUOTE_MAX_AGE } from "./quotes.js";
+import { getShortInterest, SHORT_INTEREST_MAX_AGE } from "./short-interest.js";
 import { installSkill, projectSkillsDir, userSkillsDir } from "./skill.js";
 
 interface Option {
@@ -96,6 +98,8 @@ const maxAge = (minutes: number): Record<string, Option> => ({
 });
 const DAYS: Record<string, Option> = { days: { value: "N", help: "Look-back window (default 7, at most 30)." } };
 
+const OBSERVATIONS = { limit: { value: "N", help: "Latest observations first (default 6, at most 24)." } };
+
 const marketData = (
   help: string,
   defaultMaxAge: number,
@@ -115,6 +119,18 @@ export const COMMANDS: Record<string, Command> = {
   earnings: marketData(
     "Print the next earnings date and recent results against estimates.", EARNINGS_MAX_AGE, getEarnings,
   ),
+  "short-interest": {
+    usage: "SYMBOL",
+    help: "Print FINRA short interest by settlement date (no API key).",
+    options: { ...OBSERVATIONS, ...maxAge(SHORT_INTEREST_MAX_AGE), ...COMMON },
+    run: (args) => getShortInterest(args.context(), args.single("SYMBOL"), args.number("limit"), args.number("max-age")),
+  },
+  macro: {
+    usage: "treasury|cpi|unemployment|payrolls",
+    help: "Print US Treasury yields or monthly BLS indicators (no API key).",
+    options: { ...OBSERVATIONS, ...maxAge(MACRO_MAX_AGE), ...COMMON },
+    run: (args) => getMacro(args.context(), args.single("indicator"), args.number("limit"), args.number("max-age")),
+  },
   history: {
     usage: "SYMBOL",
     help: "Print past prices with returns, range, and drawdown.",
@@ -339,7 +355,7 @@ function help(name?: string): string {
   if (!command) {
     const rows = Object.entries(COMMANDS).map(([n, c]): [string, string] => [`${n} ${c.usage}`.trim(), c.help]);
     return [
-      "US stock prices, fundamentals, earnings, and news. Every command prints JSON.",
+      "US stocks, earnings, news, short interest, and macro data. Every command prints JSON.",
       "",
       "Usage: fin-analysis <command> [options]",
       "",
