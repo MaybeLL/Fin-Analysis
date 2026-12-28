@@ -283,13 +283,16 @@ async function promptKeys(db: Database, config: Json, providers: Provider[]) {
   const entries: Partial<Record<Provider, string>> = {};
   const terminal = createInterface({ input: process.stdin, output: process.stderr });
   terminal.on("SIGINT", () => process.exit(130));
-  terminal.on("close", () => process.stderr.write("\n"));
-  const ended = new Promise<string>((done) => terminal.once("close", () => done(""))); // Ctrl+D
+  const ended = new Promise<null>((done) => terminal.once("close", () => done(null))); // Ctrl+D
   console.error("Enter API keys (press Enter to keep the current value):");
   for (const provider of providers) {
     const { value, source } = keys.resolveKey(provider, config, db);
     const hint = value ? `[current: ${keys.mask(value)} via ${source}]` : "[not set]";
     const answer = await Promise.race([terminal.question(`  ${keys.LABELS[provider]} API key ${hint}: `), ended]);
+    if (answer === null) {
+      process.stderr.write("\n");
+      break; // keep what was entered so far
+    }
     if (answer.trim()) entries[provider] = answer.trim();
   }
   terminal.close();
