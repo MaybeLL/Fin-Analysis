@@ -16,9 +16,14 @@ class Cached(NamedTuple):
 
 
 def fetch_cached(
-    context: Context, kind: str, symbol: str, max_age_minutes: int, fetch: Callable[[str, str], Dict[str, Any]]
+    context: Context,
+    kind: str,
+    symbol: str,
+    max_age_minutes: int,
+    fetch: Callable[[str, str], Dict[str, Any]],
+    provider: str = "finnhub",
 ) -> Cached:
-    """Return stored data if fresh, otherwise fetch it from Finnhub and store it.
+    """Return stored data if fresh, otherwise fetch it from the provider and store it.
 
     When the fetch fails, older data is returned with status "stale" and the reason;
     the error is raised only when there is nothing to fall back to.
@@ -27,7 +32,7 @@ def fetch_cached(
     if stored and utc_now() - from_db(stored["fetched_at"]) < timedelta(minutes=max_age_minutes):
         return Cached(stored["payload"], {"status": "cached", "fetched_at": db_to_iso(stored["fetched_at"])})
     try:
-        payload = fetch(symbol, context.require_api_key("finnhub"))
+        payload = fetch(symbol, context.require_api_key(provider))
     except FinAnalysisError as e:
         if not stored:
             raise

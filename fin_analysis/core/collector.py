@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import timedelta
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, List
 
 from ..errors import FinAnalysisError
 from ..paths import default_model_cache_dir
@@ -31,11 +31,13 @@ class NewsCollector:
         )
         self.database = database
 
-    def collect(self, symbol: str, api_keys: Dict[str, str], days: int, max_age_minutes: int = 0) -> Dict[str, Any]:
+    def collect(
+        self, symbol: str, providers: List[str], api_keys: Dict[str, str], days: int, max_age_minutes: int = 0
+    ) -> Dict[str, Any]:
         """Return a per-provider status map; provider failures never raise."""
         return {
             provider: self._collect_from(provider, symbol, api_keys.get(provider), days, max_age_minutes)
-            for provider in FETCHERS
+            for provider in providers
         }
 
     def _collect_from(

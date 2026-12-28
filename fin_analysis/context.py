@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from . import keys
 from .core.db import Database
@@ -19,6 +19,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     "analysis": {"use_finbert": True},
     "aliases": {},
+    "news_providers": ["finnhub"],
 }
 
 
@@ -27,6 +28,17 @@ class Context:
     config: Dict[str, Any]
     config_path: str
     db: Database
+
+    @property
+    def news_providers(self) -> List[str]:
+        """Alpha Vantage is opt-in: its news needs a paid plan, and trying would waste the daily quota."""
+        providers = self.config.get("news_providers", DEFAULT_CONFIG["news_providers"])
+        if not isinstance(providers, list) or not providers or not set(providers) <= set(keys.PROVIDERS):
+            raise FinAnalysisError(
+                f"news_providers in {self.config_path} must list one or more of: {', '.join(keys.PROVIDERS)}.",
+                "BAD_CONFIG",
+            )
+        return providers
 
     def api_key(self, provider: str) -> Optional[str]:
         """Resolved on every call, so a running server picks up newly stored keys."""

@@ -17,5 +17,8 @@
     "AAPL": [
       "iPhone"
     ]
-  }
+  },
+  "news_providers": [
+    "finnhub"
+  ]
 }

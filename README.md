@@ -7,7 +7,8 @@
 ## 功能特性
 
 - 📈 行情、估值与财务指标、业绩对比预期（Finnhub 免费额度即可）
-- 📰 多新闻源：Alpha Vantage、Finnhub
+- 🕰️ 历史股价、区间涨跌幅、回撤（Alpha Vantage 免费额度，每天 25 次）
+- 📰 新闻源：Finnhub；Alpha Vantage 需付费，可选
 - 🧠 情感分析：轻量关键词分析（默认，零额外依赖）+ 可选 FinBERT（本地 ML 模型）
 - 💾 SQLite 存储，按股票/时间聚合报告
 - 🤖 Agent 友好：`analyze` 可直接分析任意文本，无需 API key 或数据库
@@ -93,6 +94,10 @@ fin-analysis quote AAPL
 fin-analysis fundamentals AAPL
 fin-analysis earnings AAPL
 
+# 历史股价：日线最近 100 个交易日，周线最长 10 年
+fin-analysis history AAPL
+fin-analysis history AAPL --interval weekly --limit 260
+
 # 查看近期新闻（超过 60 分钟未更新时自动抓取）
 fin-analysis news AAPL --days 3 --limit 10
 
@@ -159,6 +164,8 @@ python -m fin_analysis analyze "..."
 **行情类数据**的 `source.status` 为 `stale` 时，表示刷新失败、返回的是 `fetched_at` 时的旧数据。部分数据在数据源中有歧义，
 会返回 `null` 并在 `warnings` 中说明原因：外国公司（如 TSM）的金额币种、多类股（如 BRK.B）的每股数据、银行的营收类指标。
 
+**历史股价**的日线只做拆股复权，周线还做分红复权，两者会略有差异。
+
 **新闻**单次最多回看 30 天，返回值中的 `sources` 说明每个数据源的状态：
 
 - `ok` / `cached`：抓取成功 / 复用近期结果
@@ -180,10 +187,11 @@ python -m fin_analysis analyze "..."
 
 ## 配置与密钥
 
-行情类命令需要 Finnhub key，`collect` / `news` / `report` 需要至少一个新闻源 key（`analyze` / `report --offline` 不需要）：
+除 `history` 需要 Alpha Vantage key 外，其他联网命令都只需要 Finnhub key（`analyze` / `report --offline` 不需要）：
 
-- [Finnhub API](https://finnhub.io/register)：推荐，只配这一个即可
-- [Alpha Vantage API](https://www.alphavantage.co/support/#api-key)：新闻接口现已改为付费，免费 key 会返回 `PLAN_REQUIRED`
+- [Finnhub API](https://finnhub.io/register)：行情、基本面、业绩、新闻
+- [Alpha Vantage API](https://www.alphavantage.co/support/#api-key)：历史股价。它的新闻接口需要付费，默认不启用；有付费 key 时，在 `config.json` 中设置
+  `"news_providers": ["finnhub", "alpha_vantage"]`
 
 ### 三种提供方式（按优先级从高到低）
 
@@ -236,6 +244,6 @@ uv publish               # 发布到 PyPI（或 twine upload dist/*）
 
 - `fin_analysis/`：核心包
   - 入口：`cli.py`（子命令，JSON 输出）
-  - 查询：`quotes.py`、`fundamentals.py`、`earnings.py`、`news.py`，每类数据一个模块
+  - 查询：`quotes.py`、`fundamentals.py`、`earnings.py`、`history.py`、`news.py`，每类数据一个模块
   - 共用：`context.py`（配置、数据库、密钥）、`caching.py`（缓存与失败回退）、`profiles.py`（公司名称与币种）、`keys.py`、`errors.py`、`paths.py`
   - `core/`：`finnhub.py` / `alpha_vantage.py`（数据源接口）、`http.py`、`collector.py`（新闻抓取与入库）、`relevance.py`（相关性判断）、`analyzer.py` / `lexicon.py`（情感）、`db.py`（SQLite）
