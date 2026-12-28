@@ -33,7 +33,8 @@ class ServiceTestCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         config = self.home / "config.json"
-        config.write_text(json.dumps({"stocks": ["AAPL"], "analysis": {"use_finbert": False}}), encoding="utf-8")
+        config.write_text(json.dumps({"stocks": ["AAPL"], "analysis": {"use_finbert": False},
+                                      "news_providers": ["alpha_vantage", "finnhub"]}), encoding="utf-8")
 
         env = {**self.keys, "FIN_ANALYSIS_HOME": tmp.name}
         self.start(patch.dict(os.environ, env))

@@ -106,6 +106,19 @@ class ServiceTests(ServiceTestCase):
         self.finnhub.assert_not_called()
 
 
+class DefaultProviderTests(ServiceTestCase):
+    def test_alpha_vantage_news_is_opt_in(self) -> None:
+        self.context.config.pop("news_providers")
+        self.assertEqual(list(self.service.get_news("AAPL")["sources"]), ["finnhub"])
+        self.alpha_vantage.assert_not_called()
+
+    def test_invalid_provider_list(self) -> None:
+        self.context.config["news_providers"] = ["nope"]
+        with self.assertRaises(FinAnalysisError) as ctx:
+            self.service.get_news("AAPL")
+        self.assertEqual(ctx.exception.code, "BAD_CONFIG")
+
+
 class NoKeyTests(ServiceTestCase):
     keys = {"ALPHA_VANTAGE_API_KEY": "", "FINNHUB_API_KEY": ""}
 

@@ -15,6 +15,7 @@ Examples:
   fin-analysis quote AAPL
   fin-analysis fundamentals AAPL
   fin-analysis earnings AAPL
+  fin-analysis history AAPL --interval weekly
   fin-analysis news AAPL --days 3
 """
 
@@ -27,7 +28,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any, Dict, List
 
-from . import __version__, earnings, fundamentals, keys, quotes
+from . import __version__, earnings, fundamentals, history, keys, quotes
 from .context import load_context
 from .core.db import Database
 from .core.validation import normalize_symbol
@@ -149,6 +150,12 @@ def cmd_market_data(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_history(args: argparse.Namespace) -> int:
+    context = load_context(args.config, args.db)
+    _emit(history.get_price_history(context, args.symbol, args.interval, args.limit, args.max_age))
+    return 0
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     keys.load_dotenv()
     db = Database(args.db)
@@ -187,7 +194,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
 
     # First-run convenience: if keys are missing and we're on a TTY, offer to enter
     # them now. Never blocks a non-TTY (agent) invocation.
-    missing = [p for p in keys.PROVIDERS if context.api_key(p) is None]
+    missing = [p for p in context.news_providers if context.api_key(p) is None]
     if missing and _is_tty() and not args.no_input:
         entries = _prompt_keys(context.db, context.config, missing)
         _persist_keys(entries, context.db, False, Path.cwd() / ".env")
@@ -326,6 +333,18 @@ def build_parser() -> argparse.ArgumentParser:
         p_data.add_argument("--config", default=None)
         p_data.add_argument("--db", default=None)
         p_data.set_defaults(func=cmd_market_data, query=query)
+
+    # history
+    p_history = sub.add_parser("history", help="Print past prices with returns, range, and drawdown.")
+    p_history.add_argument("symbol", help="Ticker symbol, e.g. AAPL.")
+    p_history.add_argument("--interval", choices=history.INTERVALS, default="daily",
+                           help="daily: last 100 trading days; weekly: up to 10 years.")
+    p_history.add_argument("--limit", type=int, default=None, help="Number of bars (default: 100 daily, 52 weekly).")
+    p_history.add_argument("--max-age", type=int, default=history.DEFAULT_MAX_AGE_MINUTES,
+                           help="Reuse data fetched within this many minutes.")
+    p_history.add_argument("--config", default=None)
+    p_history.add_argument("--db", default=None)
+    p_history.set_defaults(func=cmd_history)
 
     # collect
     p_collect = sub.add_parser("collect", help="Fetch news and store it with sentiment.")

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from .context import Context
-from .core.collector import FETCHERS, NewsCollector
+from .core.collector import NewsCollector
 from .core.relevance import build_matcher, company_terms
 from .core.validation import check_range, normalize_symbol
 from .core.times import dates_within, db_to_iso
@@ -59,12 +59,14 @@ class NewsService:
     def _refresh(self, symbol: str, days: int, max_age_minutes: int) -> Dict[str, Any]:
         api_keys = {
             provider: value
-            for provider in FETCHERS
+            for provider in self.context.news_providers
             if (value := self.context.api_key(provider))
         }
         if "finnhub" in api_keys:
             find_profile(self.context, symbol)  # stores the name used by _select_relevant
-        return self._get_collector().collect(symbol, api_keys, days, max_age_minutes)
+        return self._get_collector().collect(
+            symbol, self.context.news_providers, api_keys, days, max_age_minutes
+        )
 
     @staticmethod
     def _raise_if_all_failed(sources: Dict[str, Any]) -> None:
@@ -74,8 +76,7 @@ class NewsService:
         if errors:
             raise FinAnalysisError(" ".join(s["message"] for s in errors), errors[0]["code"])
         raise FinAnalysisError(
-            "No news API key is configured. Run `fin-analysis init`, or set "
-            "ALPHA_VANTAGE_API_KEY or FINNHUB_API_KEY.",
+            "No news API key is configured. Run `fin-analysis init`, or set FINNHUB_API_KEY.",
             "NO_API_KEY",
         )
 
@@ -146,7 +147,7 @@ class NewsService:
         symbol = normalize_symbol(symbol)
         check_range("days", days, 1, MAX_REPORT_DAYS)
         rows = self.context.db.get_recent_news(symbol, days)
-        collections = {provider: self.context.db.get_collection(symbol, provider) for provider in FETCHERS}
+        collections = {provider: self.context.db.get_collection(symbol, provider) for provider in self.context.news_providers}
         if not rows and not any(collections.values()):
             raise FinAnalysisError(
                 f"No news has been collected for {symbol}. Run `fin-analysis collect --symbols {symbol}` first.",
