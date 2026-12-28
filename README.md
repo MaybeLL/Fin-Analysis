@@ -1,8 +1,8 @@
 # fin-analysis
 
-一个股票新闻情感分析命令行工具（CLI）。拉取目标公司的新闻、做情感分析、生成结构化报告。
+一个美股新闻与情感分析工具，提供 CLI 和 MCP 两种用法。拉取目标公司的新闻、做情感分析、生成结构化报告。
 
-**所有子命令都把结果以 JSON 打印到 stdout，日志/进度输出到 stderr，失败时返回非零退出码** —— 因此可以被各种 AI Agent / 脚本直接 shell out 调用并解析结果。
+**除 `serve` 外，所有子命令都把结果以 JSON 打印到 stdout，日志/进度输出到 stderr，失败时返回非零退出码** —— 因此可以被各种 AI Agent / 脚本直接 shell out 调用并解析结果。
 
 ## 功能特性
 
@@ -10,7 +10,7 @@
 - 🧠 情感分析：轻量关键词分析（默认，零额外依赖）+ 可选 FinBERT（本地 ML 模型）
 - 💾 SQLite 存储，按股票/时间聚合报告
 - 🤖 Agent 友好：`analyze` 可直接分析任意文本，无需 API key 或数据库
-- 🔌 stdio JSON 协议（`serve`），供需要长连接的宿主调用
+- 🔌 MCP server（`serve`），供 Claude 等客户端直接调用
 
 ## 安装
 
@@ -52,8 +52,8 @@ uvx fin-analysis analyze "Apple beats earnings"
 ```
 
 维护者发布一个新版本后，用户可执行 `pipx upgrade fin-analysis` 或
-`uv tool upgrade fin-analysis` 升级。基础功能只要求 Python 3.10+；新闻采集
-需要自行申请 Alpha Vantage 或 Finnhub 的 API Key，FinBERT 是另行安装的可选功能。
+`uv tool upgrade fin-analysis` 升级。基础功能只要求 Python 3.11+；新闻采集
+需要自行申请 Finnhub（或付费版 Alpha Vantage）的 API Key，FinBERT 是另行安装的可选功能。
 
 ### 可选：FinBERT（高级情感分析）
 
@@ -63,6 +63,33 @@ FinBERT 需要 torch（体积较大），作为可选依赖单独安装，再下
 pipx install "fin-analysis[finbert]"      # 或 uv tool install "fin-analysis[finbert]"
 fin-analysis download-model               # 下载 ProsusAI/finbert 到本地缓存
 ```
+
+## 在 Claude 中使用（MCP）
+
+在仓库目录安装并注册到 Claude Code：
+
+```bash
+uv tool install .
+fin-analysis init                                              # 录入 API key
+claude mcp add --scope user fin-analysis -- fin-analysis serve
+```
+
+其他 MCP 客户端把启动命令设为 `fin-analysis serve`（stdio）即可。提供两个工具：
+
+| 工具 | 用途 |
+|---|---|
+| `get_news` | 近期新闻：标题、摘要、链接、UTC 发布时间、粗略情感 |
+| `get_sentiment_report` | 情感汇总，适合多只股票横向比较 |
+
+两者默认复用 60 分钟内抓取过的结果，以节省免费额度；传 `max_age_minutes: 0` 强制刷新。单次最多回看 30 天。
+
+返回值中的 `sources` 说明每个数据源的状态：
+
+- `ok` / `cached`：抓取成功 / 复用近期结果
+- `error`：抓取失败，`code` 为 `RATE_LIMITED`、`INVALID_API_KEY`、`PLAN_REQUIRED`、`NETWORK_ERROR` 或 `PROVIDER_ERROR`
+- `skipped`：没有配置 API key
+
+> 默认的情感分析只是关键词规则，无法理解复杂语境（例如“亏损收窄”），仅供参考。
 
 ## 使用方法
 
@@ -74,7 +101,10 @@ fin-analysis init
 fin-analysis analyze "Apple beats earnings, stock surges to record high"
 fin-analysis analyze "shares plunge on weak guidance" --method lightweight
 
-# 生成某股票的情感报告（从已抓取入库的新闻聚合）
+# 查看近期新闻（超过 60 分钟未更新时自动抓取）
+fin-analysis news AAPL --days 3 --limit 10
+
+# 生成某股票的情感报告（只读已入库的新闻，不联网）
 fin-analysis report AAPL --days 7
 
 # 抓取新闻并入库（需要 API key，见下）
@@ -83,8 +113,8 @@ fin-analysis collect --symbols AAPL TSLA
 # 下载 FinBERT 模型（需安装 [finbert] extra）
 fin-analysis download-model
 
-# 启动 stdio JSON 服务（长连接宿主）
-echo '{"id":"1","method":"ping"}' | fin-analysis serve
+# 启动 MCP server（stdio）
+fin-analysis serve
 
 # 查看 / 初始化配置
 fin-analysis config --show
@@ -101,7 +131,7 @@ python -m fin_analysis analyze "..."
 ```json
 {
   "text": "Apple beats earnings, stock surges to record high",
-  "score": 1.0,
+  "score": 0.8571,
   "label": "positive",
   "method": "auto",
   "engine": "lightweight"
@@ -118,16 +148,22 @@ python -m fin_analysis analyze "..."
   "sentiment_distribution": { "positive": 12, "negative": 3, "neutral": 10 },
   "average_sentiment_score": 0.156,
   "overall_sentiment": "positive",
-  "recent_headlines": ["..."]
+  "recent_headlines": ["..."],
+  "last_success_at": { "alpha_vantage": null, "finnhub": "2026-01-02T03:04:05Z" }
 }
 ```
 
+### 失败与退出码
+
+失败时输出 `{"error": "...", "code": "..."}` 并返回非零退出码。`collect` 中只要有一只股票的所有数据源都失败，就返回 1，
+成功的部分仍会入库并列在 `collected` 中；只有部分数据源失败时返回 0，详情见 `sources`。
+
 ## 配置与密钥
 
-`collect` 需要新闻源 API key（`analyze` / `report` 不需要）：
+`collect` / `news` / MCP 工具需要至少一个新闻源 API key（`analyze` / `report` 不需要）：
 
-- [Alpha Vantage API](https://www.alphavantage.co/support/#api-key)
-- [Finnhub API](https://finnhub.io/register)
+- [Finnhub API](https://finnhub.io/register)：推荐，只配这一个即可
+- [Alpha Vantage API](https://www.alphavantage.co/support/#api-key)：新闻接口现已改为付费，免费 key 会返回 `PLAN_REQUIRED`
 
 ### 三种提供方式（按优先级从高到低）
 
@@ -147,7 +183,7 @@ python -m fin_analysis analyze "..."
 
 > 读取优先级：**环境变量 / `.env` > sqlite > `config.json`**。用 `fin-analysis config --show` 查看每个 key 当前来自哪一层（值已掩码）。
 >
-> **Agent 安全**：非 TTY（被 Agent 调用）时绝不阻塞等待输入——`init` 无 key 会返回清晰 JSON 错误，`collect` 会跳过缺 key 的数据源。
+> **Agent 安全**：非 TTY（被 Agent 调用）时绝不阻塞等待输入——`init` 无 key 会返回清晰 JSON 错误，`collect` 会跳过缺 key 的数据源，一个 key 都没有时报 `NO_API_KEY`。
 
 配置、数据库、模型缓存默认存放在 **`~/.fin-analysis/`**（不依赖当前工作目录），可用环境变量 `FIN_ANALYSIS_HOME` 覆盖根目录，或用 `--config` / `--db` 指定路径。也可写入配置文件，参考 `config.example.json`：
 
@@ -180,8 +216,8 @@ uv publish               # 发布到 PyPI（或 twine upload dist/*）
 
 - `fin_analysis/`：核心包
   - `cli.py`：CLI 入口（子命令，JSON 输出）
-  - `agent.py`：stdio JSON 协议服务（`serve`）
+  - `mcp_server.py`：MCP server（`serve`）
   - `service.py`：编排（配置、抓取、报告、调度）
-  - `core/`：`analyzer.py`（情感）、`collector.py`（新闻源）、`db.py`（SQLite）、`models.py`
+  - `core/`：`analyzer.py`（情感）、`lexicon.py`（关键词规则）、`providers.py`（新闻源接口）、`collector.py`（抓取与入库）、`db.py`（SQLite）、`models.py`
   - `paths.py`：数据/配置/缓存路径
 - `stock_news_analyzer.py`：向后兼容的 CLI 薄 shim

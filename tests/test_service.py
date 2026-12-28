@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import unittest
+
+from fin_analysis.errors import FinAnalysisError
+from tests.support import ServiceTestCase, news
+
+LIMITED = FinAnalysisError("limit reached", "RATE_LIMITED")
+
+
+class ServiceTests(ServiceTestCase):
+    def test_partial_failure_is_reported_next_to_the_news(self) -> None:
+        self.alpha_vantage.side_effect = LIMITED
+        self.finnhub.return_value = [news()]
+        result = self.service.get_news("aapl")
+        self.assertEqual(result["symbol"], "AAPL")
+        self.assertEqual(result["total_news"], 1)
+        self.assertEqual(result["news"][0]["sentiment_label"], "positive")
+        self.assertTrue(result["news"][0]["published_at"].endswith("Z"))
+        self.assertEqual(result["sources"]["alpha_vantage"]["code"], "RATE_LIMITED")
+        self.assertEqual(result["sources"]["finnhub"]["status"], "ok")
+
+    def test_total_failure_raises_instead_of_looking_like_no_news(self) -> None:
+        self.alpha_vantage.side_effect = LIMITED
+        self.finnhub.side_effect = LIMITED
+        with self.assertRaises(FinAnalysisError) as ctx:
+            self.service.get_news("AAPL")
+        self.assertEqual(ctx.exception.code, "RATE_LIMITED")
+
+    def test_failure_falls_back_to_stored_news(self) -> None:
+        self.finnhub.return_value = [news()]
+        self.service.get_news("AAPL")
+        self.alpha_vantage.side_effect = self.finnhub.side_effect = LIMITED
+        result = self.service.get_news("AAPL", max_age_minutes=0)
+        self.assertEqual(result["total_news"], 1)
+        self.assertEqual(result["sources"]["finnhub"]["status"], "error")
+        self.assertIsNotNone(result["sources"]["finnhub"]["last_success_at"])
+
+    def test_genuinely_no_news_is_success(self) -> None:
+        self.assertEqual(self.service.get_news("AAPL")["news"], [])
+        report = self.service.generate_analysis_report("AAPL")
+        self.assertEqual(report["total_news"], 0)
+        self.assertIsNone(report["average_sentiment_score"])
+
+    def test_fresh_results_are_cached_until_a_wider_window_is_requested(self) -> None:
+        self.service.get_news("AAPL", days=7)
+        cached = self.service.get_news("AAPL", days=3)
+        self.assertEqual(cached["sources"]["finnhub"]["status"], "cached")
+        self.assertEqual(self.finnhub.call_count, 1)
+        self.service.get_news("AAPL", days=14)
+        self.assertEqual(self.finnhub.call_count, 2)
+
+    def test_limit_does_not_change_total(self) -> None:
+        self.finnhub.return_value = [news(url=f"https://example.com/{i}") for i in range(3)]
+        result = self.service.get_news("AAPL", limit=2)
+        self.assertEqual((len(result["news"]), result["total_news"]), (2, 3))
+
+    def test_report_requires_a_previous_collection(self) -> None:
+        with self.assertRaises(FinAnalysisError) as ctx:
+            self.service.generate_analysis_report("AAPL")
+        self.assertEqual(ctx.exception.code, "NOT_COLLECTED")
+
+    def test_stored_report_can_look_back_further_than_one_fetch(self) -> None:
+        self.finnhub.return_value = [news()]
+        self.service.get_news("AAPL")
+        self.assertEqual(self.service.generate_analysis_report("AAPL", 90)["total_news"], 1)
+
+    def test_rejects_bad_input_before_fetching(self) -> None:
+        for kwargs in ({"symbol": "../x"}, {"symbol": "AAPL", "days": 0}, {"symbol": "AAPL", "limit": 0}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(FinAnalysisError) as ctx:
+                self.service.get_news(**kwargs)
+            self.assertEqual(ctx.exception.code, "BAD_INPUT")
+        self.finnhub.assert_not_called()
+
+
+class NoKeyTests(ServiceTestCase):
+    keys = {"ALPHA_VANTAGE_API_KEY": "", "FINNHUB_API_KEY": ""}
+
+    def test_missing_keys(self) -> None:
+        with self.assertRaises(FinAnalysisError) as ctx:
+            self.service.get_news("AAPL")
+        self.assertEqual(ctx.exception.code, "NO_API_KEY")
+
+
+if __name__ == "__main__":
+    unittest.main()

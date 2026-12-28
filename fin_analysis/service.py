@@ -1,15 +1,43 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import schedule
 
 from . import keys
-from .core.collector import NewsCollector
+from .core.collector import FETCHERS, NewsCollector
 from .core.db import NewsDatabase
+from .core.symbols import normalize_symbol
+from .core.times import db_to_iso
+from .errors import FinAnalysisError
 from .paths import default_config_path
+
+logger = logging.getLogger(__name__)
+
+MAX_DAYS = 30  # per fetch
+MAX_REPORT_DAYS = 3650  # stored news only
+MAX_NEWS_LIMIT = 100
+DEFAULT_MAX_AGE_MINUTES = 60
+
+
+def _check_range(name: str, value: int, low: int, high: int) -> None:
+    if not low <= value <= high:
+        raise FinAnalysisError(f"{name} must be between {low} and {high}, got {value}.", "BAD_INPUT")
+
+
+def _article(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "title": row["title"],
+        "summary": row["content"],
+        "url": row["url"],
+        "source": row["source"],
+        "published_at": db_to_iso(row["publish_time"]),
+        "sentiment_score": round(row["sentiment_score"] or 0.0, 3),
+        "sentiment_label": row["sentiment_label"],
+    }
 
 
 class StockNewsAnalyzer:
@@ -67,51 +95,116 @@ class StockNewsAnalyzer:
     def get_analysis_method(self) -> str:
         return self._analysis_method
 
-    def collect_news_for_stock(self, symbol: str) -> List[Any]:
-        collector = self._ensure_collector()
-        all_news: List[Any] = []
-        cfg = self.config
-        if cfg["api_keys"].get("alpha_vantage") and cfg["api_keys"]["alpha_vantage"] != "YOUR_ALPHA_VANTAGE_API_KEY":
-            all_news.extend(collector.fetch_alpha_vantage_news(symbol, cfg["api_keys"]["alpha_vantage"]))
-        if cfg["api_keys"].get("finnhub") and cfg["api_keys"]["finnhub"] != "YOUR_FINNHUB_API_KEY":
-            all_news.extend(collector.fetch_finnhub_news(symbol, cfg["api_keys"]["finnhub"]))
-        for n in all_news:
-            collector.database.save_news(symbol, n)
-        return all_news
+    def collect_news_for_stock(self, symbol: str, days: int = 7, max_age_minutes: int = 0) -> Dict[str, Any]:
+        """Fetch and store news, returning each provider's status.
 
-    def run_collection_cycle(self):
-        self.collector = NewsCollector(self.config, db_path=self.db_path)
-        self.collector.analyzer.set_analysis_method(self._analysis_method)
-        for sym in self.config.get("stocks", []):
-            self.collect_news_for_stock(sym)
-            time.sleep(1)
+        Raises only when no provider could supply data, so callers never mistake a
+        failed fetch for a quiet week.
+        """
+        symbol = normalize_symbol(symbol)
+        _check_range("days", days, 1, MAX_DAYS)
+        sources = self._refresh(symbol, days, max_age_minutes)
+        self._raise_if_all_failed(sources)
+        return sources
 
-    # Backwards-compatible alias used by the CLI and stdio agent.
-    def run_once(self):
-        return self.run_collection_cycle()
+    def _refresh(self, symbol: str, days: int, max_age_minutes: int) -> Dict[str, Any]:
+        api_keys = {
+            provider: value
+            for provider, (value, _source) in keys.resolve_all(self.config, NewsDatabase(self.db_path)).items()
+            if value
+        }
+        return self._ensure_collector().collect(symbol, api_keys, days, max_age_minutes)
 
-    def generate_analysis_report(self, symbol: str, days: int = 7) -> Dict[str, Any]:
-        db = NewsDatabase(self.db_path)
-        recent_news = db.get_recent_news(symbol, days)
-        if not recent_news:
-            return {"error": f"没有找到 {symbol} 最近 {days} 天的新闻"}
-        total_news = len(recent_news)
-        positive_news = len([n for n in recent_news if n["sentiment_label"] == "positive"])
-        negative_news = len([n for n in recent_news if n["sentiment_label"] == "negative"])
-        neutral_news = total_news - positive_news - negative_news
-        avg_sentiment = sum(n["sentiment_score"] for n in recent_news) / total_news
+    @staticmethod
+    def _raise_if_all_failed(sources: Dict[str, Any]) -> None:
+        if any(s["status"] in ("ok", "cached") for s in sources.values()):
+            return
+        errors = [s for s in sources.values() if s["status"] == "error"]
+        if errors:
+            raise FinAnalysisError(" ".join(s["message"] for s in errors), errors[0]["code"])
+        raise FinAnalysisError(
+            "No news API key is configured. Run `fin-analysis init`, or set "
+            "ALPHA_VANTAGE_API_KEY or FINNHUB_API_KEY.",
+            "NO_API_KEY",
+        )
+
+    def _refresh_and_load(self, symbol: str, days: int, max_age_minutes: int):
+        """Refresh, then read stored news. Stale news survives a failed refresh."""
+        sources = self._refresh(symbol, days, max_age_minutes)
+        rows = NewsDatabase(self.db_path).get_recent_news(symbol, days)
+        if not rows:
+            self._raise_if_all_failed(sources)
+        return sources, rows
+
+    def get_news(
+        self, symbol: str, days: int = 7, limit: int = 20, max_age_minutes: int = DEFAULT_MAX_AGE_MINUTES
+    ) -> Dict[str, Any]:
+        symbol = normalize_symbol(symbol)
+        _check_range("days", days, 1, MAX_DAYS)
+        _check_range("limit", limit, 1, MAX_NEWS_LIMIT)
+        sources, rows = self._refresh_and_load(symbol, days, max_age_minutes)
         return {
             "symbol": symbol,
             "period_days": days,
-            "total_news": total_news,
+            "sources": sources,
+            "total_news": len(rows),
+            "news": [_article(row) for row in rows[:limit]],
+        }
+
+    def get_sentiment_report(
+        self, symbol: str, days: int = 7, max_age_minutes: int = DEFAULT_MAX_AGE_MINUTES
+    ) -> Dict[str, Any]:
+        """Like generate_analysis_report, but fetches first when stored news is stale."""
+        symbol = normalize_symbol(symbol)
+        _check_range("days", days, 1, MAX_DAYS)
+        sources, rows = self._refresh_and_load(symbol, days, max_age_minutes)
+        return {**self._summarize(symbol, days, rows), "sources": sources}
+
+    def run_collection_cycle(self) -> None:
+        for sym in self.config.get("stocks", []):
+            try:
+                self.collect_news_for_stock(sym)
+            except FinAnalysisError as e:
+                logger.error("Collecting %s failed: [%s] %s", sym, e.code, e)
+            time.sleep(1)
+
+    def generate_analysis_report(self, symbol: str, days: int = 7) -> Dict[str, Any]:
+        """Summarize already stored news without touching the network."""
+        symbol = normalize_symbol(symbol)
+        _check_range("days", days, 1, MAX_REPORT_DAYS)
+        db = NewsDatabase(self.db_path)
+        rows = db.get_recent_news(symbol, days)
+        collections = {provider: db.get_collection(symbol, provider) for provider in FETCHERS}
+        if not rows and not any(collections.values()):
+            raise FinAnalysisError(
+                f"No news has been collected for {symbol}. Run `fin-analysis collect --symbols {symbol}` first.",
+                "NOT_COLLECTED",
+            )
+        last_success = {p: db_to_iso(c["collected_at"]) if c else None for p, c in collections.items()}
+        return {**self._summarize(symbol, days, rows), "last_success_at": last_success}
+
+    @staticmethod
+    def _summarize(symbol: str, days: int, rows: list[Dict[str, Any]]) -> Dict[str, Any]:
+        total = len(rows)
+        labels = [row["sentiment_label"] for row in rows]
+        positive, negative = labels.count("positive"), labels.count("negative")
+        average = sum(row["sentiment_score"] or 0.0 for row in rows) / total if total else None
+        if average is None:
+            overall = "no_data"
+        else:
+            overall = "positive" if average > 0.1 else "negative" if average < -0.1 else "neutral"
+        return {
+            "symbol": symbol,
+            "period_days": days,
+            "total_news": total,
             "sentiment_distribution": {
-                "positive": positive_news,
-                "negative": negative_news,
-                "neutral": neutral_news,
+                "positive": positive,
+                "negative": negative,
+                "neutral": total - positive - negative,
             },
-            "average_sentiment_score": round(avg_sentiment, 3),
-            "overall_sentiment": "positive" if avg_sentiment > 0.1 else "negative" if avg_sentiment < -0.1 else "neutral",
-            "recent_headlines": [n["title"] for n in recent_news[:5]],
+            "average_sentiment_score": None if average is None else round(average, 3),
+            "overall_sentiment": overall,
+            "recent_headlines": [row["title"] for row in rows[:5]],
         }
 
     def start_scheduler(self):

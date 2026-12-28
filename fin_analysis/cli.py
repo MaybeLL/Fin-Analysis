@@ -12,7 +12,8 @@ Examples:
   fin-analysis report AAPL --days 7
   fin-analysis collect --symbols AAPL TSLA
   fin-analysis download-model
-  echo '{"id":"1","method":"ping"}' | fin-analysis serve
+  fin-analysis news AAPL --days 3
+  fin-analysis serve                      # MCP server over stdio
 """
 
 from __future__ import annotations
@@ -20,15 +21,22 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any, Dict, List
 
 from . import __version__, keys
-from .agent import stdout_to_stderr
 from .core.db import NewsDatabase
+from .core.symbols import normalize_symbol
+from .errors import FinAnalysisError
 from .paths import default_config_path, default_db_path, default_model_cache_dir
 
 METHODS = ("auto", "finbert", "lightweight")
+
+
+def stdout_to_stderr():
+    """Redirect prints from dependencies to stderr so stdout stays JSON-only."""
+    return redirect_stdout(sys.stderr)
 
 
 def _emit(obj: Dict[str, Any]) -> None:
@@ -119,7 +127,18 @@ def cmd_report(args: argparse.Namespace) -> int:
         report = analyzer.generate_analysis_report(args.symbol, args.days)
 
     _emit(report)
-    return 1 if isinstance(report, dict) and "error" in report else 0
+    return 0
+
+
+def cmd_news(args: argparse.Namespace) -> int:
+    from .service import StockNewsAnalyzer
+
+    with stdout_to_stderr():
+        analyzer = StockNewsAnalyzer(config_file=args.config, db_path=args.db)
+        result = analyzer.get_news(args.symbol, args.days, args.limit, args.max_age)
+
+    _emit(result)
+    return 0
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -175,15 +194,32 @@ def cmd_collect(args: argparse.Namespace) -> int:
     with stdout_to_stderr():
         if args.method:
             analyzer.set_analysis_method(args.method)
-        symbols = args.symbols or analyzer.config.get("stocks", [])
-        collected: Dict[str, int] = {}
+        symbols = [normalize_symbol(sym) for sym in args.symbols or analyzer.config.get("stocks", [])]
+        sources: Dict[str, Any] = {}
+        failures: Dict[str, FinAnalysisError] = {}
         for sym in symbols:
-            items = analyzer.collect_news_for_stock(sym)
-            collected[sym] = len(items)
+            try:
+                sources[sym] = analyzer.collect_news_for_stock(sym)
+            except FinAnalysisError as e:
+                failures[sym] = e
 
-    total = sum(collected.values())
-    _emit({"collected": collected, "total": total, "db": analyzer.db_path or default_db_path()})
-    return 0
+    collected = {sym: sum(s.get("fetched", 0) for s in status.values()) for sym, status in sources.items()}
+    result: Dict[str, Any] = {
+        "collected": collected,
+        "total": sum(collected.values()),
+        "sources": sources,
+        "db": analyzer.db_path or default_db_path(),
+    }
+    if failures:
+        first = next(iter(failures.values()))
+        result = {
+            **result,
+            "failed": {sym: {"code": e.code, "message": str(e)} for sym, e in failures.items()},
+            "error": f"Collection failed for {', '.join(failures)}: {first}",
+            "code": first.code,
+        }
+    _emit(result)
+    return 1 if failures else 0
 
 
 def cmd_download_model(args: argparse.Namespace) -> int:
@@ -214,9 +250,9 @@ def cmd_download_model(args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    from .agent import main as agent_main
+    from .mcp_server import main as serve_main
 
-    return agent_main()
+    return serve_main()
 
 
 def cmd_config(args: argparse.Namespace) -> int:
@@ -275,6 +311,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_report.add_argument("--db", default=None, help=f"SQLite DB path (default: {default_db_path()}).")
     p_report.set_defaults(func=cmd_report)
 
+    # news
+    p_news = sub.add_parser("news", help="Print recent news for a symbol, fetching it when stored news is stale.")
+    p_news.add_argument("symbol", help="Ticker symbol, e.g. AAPL.")
+    p_news.add_argument("--days", type=int, default=7)
+    p_news.add_argument("--limit", type=int, default=20)
+    p_news.add_argument("--max-age", type=int, default=60, help="Reuse news fetched within this many minutes.")
+    p_news.add_argument("--config", default=None)
+    p_news.add_argument("--db", default=None)
+    p_news.set_defaults(func=cmd_news)
+
     # collect
     p_collect = sub.add_parser("collect", help="Fetch news and store it with sentiment.")
     p_collect.add_argument("--symbols", nargs="*", help="Symbols to collect (default: config 'stocks').")
@@ -299,7 +345,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl.set_defaults(func=cmd_download_model)
 
     # serve
-    p_serve = sub.add_parser("serve", help="Run the JSON-over-stdio agent server.")
+    p_serve = sub.add_parser("serve", help="Run the MCP server over stdio.")
     p_serve.set_defaults(func=cmd_serve)
 
     # config
@@ -321,6 +367,8 @@ def main(argv=None) -> int:
         return args.func(args)
     except KeyboardInterrupt:
         return 130
+    except FinAnalysisError as e:
+        return _fail(str(e), e.code)
     except Exception as e:  # noqa: BLE001 - top-level guard keeps stdout JSON-clean
         return _fail(str(e), "INTERNAL_ERROR")
 
