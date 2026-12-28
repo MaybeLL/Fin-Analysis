@@ -1,0 +1,25 @@
+{
+  "name": "fin-analysis",
+  "version": "0.4.0",
+  "description": "US stock prices, fundamentals, earnings, and news as a JSON CLI for AI agents, with a Claude Code skill.",
+  "keywords": ["finance", "stocks", "market-data", "news", "sentiment", "cli", "agent", "claude-code", "skill"],
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/MaybeLL/Fin-Analysis.git" },
+  "homepage": "https://github.com/MaybeLL/Fin-Analysis#readme",
+  "bugs": "https://github.com/MaybeLL/Fin-Analysis/issues",
+  "type": "module",
+  "bin": { "fin-analysis": "build/src/main.js" },
+  "files": ["build/src", "skills"],
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "clean": "node -e \"fs.rmSync('build', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc",
+    "test": "npm run build && node --test \"build/test/*.test.js\"",
+    "prepack": "npm run build"
+  },
+  "publishConfig": { "registry": "https://registry.npmjs.org/", "access": "public" },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2"
+  }
+}

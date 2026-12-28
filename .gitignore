@@ -1,22 +1,15 @@
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-.eggs/
+node_modules/
 build/
-dist/
-.venv/
-venv/
+*.tgz
 
 # Local config / secrets (use the *.example templates)
-config.json
+/config.json
 .env
 
 # Runtime data
 stock_news.db
 *.sqlite
 *.sqlite3
-models/
 .fin-analysis/
 
 # OS / editor

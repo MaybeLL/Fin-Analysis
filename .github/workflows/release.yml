@@ -7,59 +7,38 @@ on:
 
 permissions:
   contents: write
-  id-token: write
+  id-token: write # npm trusted publishing
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    environment: pypi
+    environment: npm
     steps:
       - uses: actions/checkout@v4
 
-      - uses: astral-sh/setup-uv@v5
-
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
 
       - name: Verify that the tag matches the package version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+
+      - run: npm ci
+
+      - run: npm test
+
+      - name: Publish to npm unless this version is already there
         run: |
-          python - <<'PY'
-          import os
-          import tomllib
-
-          with open("pyproject.toml", "rb") as file:
-              version = tomllib.load(file)["project"]["version"]
-          expected_tag = f"v{version}"
-          actual_tag = os.environ["GITHUB_REF_NAME"]
-          if actual_tag != expected_tag:
-              raise SystemExit(f"Tag {actual_tag} does not match {expected_tag}")
-          PY
-
-      - name: Build distributions
-        run: uv build
-
-      - name: Run a CLI smoke test
-        run: uv run python -m fin_analysis analyze "Apple beats earnings" --method lightweight
-
-      - name: Create release checksums
-        run: |
-          (
-            cd dist
-            shasum -a 256 *.tar.gz *.whl
-          ) > SHA256SUMS
-          shasum -a 256 scripts/install.sh | sed 's#  scripts/#  #' >> SHA256SUMS
-
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+          package="$(node -p "const p = require('./package.json'); p.name + '@' + p.version")"
+          if npm view "$package" version >/dev/null 2>&1; then
+            echo "$package is already published"
+          else
+            npm install -g npm@11 # trusted publishing needs 11.5.1 or later
+            npm publish
+          fi
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" \
-            dist/* \
-            scripts/install.sh \
-            SHA256SUMS \
-            --generate-notes \
-            --title "fin-analysis $GITHUB_REF_NAME"
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes --title "fin-analysis $GITHUB_REF_NAME"
