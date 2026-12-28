@@ -39,6 +39,8 @@ interface Command {
 }
 
 class Args {
+  readonly #databases: Database[] = [];
+
   constructor(
     readonly positionals: string[],
     readonly values: Record<string, string | boolean | undefined>,
@@ -68,7 +70,20 @@ class Args {
   }
 
   context(): Context {
-    return loadContext(this.text("config"), this.text("db"));
+    const context = loadContext(this.text("config"), this.text("db"));
+    this.#databases.push(context.db);
+    return context;
+  }
+
+  database(): Database {
+    const db = new Database(this.text("db"));
+    this.#databases.push(db);
+    return db;
+  }
+
+  /** Release everything the command opened. */
+  close(): void {
+    for (const db of this.#databases.splice(0)) db.close();
   }
 }
 
@@ -258,7 +273,7 @@ async function collect(args: Args): Promise<Json> {
 }
 
 async function init(args: Args): Promise<Json> {
-  const db = new Database(args.text("db"));
+  const db = args.database();
   const given: Partial<Record<Provider, string>> = {};
   if (args.text("alpha-vantage")) given.alpha_vantage = args.text("alpha-vantage")!;
   if (args.text("finnhub")) given.finnhub = args.text("finnhub")!;
@@ -393,9 +408,13 @@ export async function main(argv: string[], write = (text: string): unknown => pr
       return 0;
     }
     keys.loadDotenv(); // before anything reads keys
-    const result = await command.run(args);
-    emit(result);
-    return "error" in result ? 1 : 0;
+    try {
+      const result = await command.run(args);
+      emit(result);
+      return "error" in result ? 1 : 0;
+    } finally {
+      args.close();
+    }
   } catch (error) {
     if (error instanceof FinAnalysisError) {
       emit({ error: error.message, code: error.code });

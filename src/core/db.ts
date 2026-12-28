@@ -72,11 +72,13 @@ export class Database {
 
   constructor(path: string = defaultDbPath()) {
     this.path = path;
+    let db: DatabaseSync | undefined;
     try {
-      this.#db = new DatabaseSync(path);
+      this.#db = db = new DatabaseSync(path);
       this.#db.exec("PRAGMA busy_timeout = 5000"); // agents run several commands at once
       this.#initialize();
     } catch (error) {
+      db?.close();
       if (error instanceof FinAnalysisError) throw error;
       throw new FinAnalysisError(`Could not open the database ${path}: ${(error as Error).message}`, "BAD_DATABASE");
     }
