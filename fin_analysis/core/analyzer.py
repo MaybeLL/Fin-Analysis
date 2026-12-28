@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import List, Tuple
 
+from .lexicon import classify
+
 
 class NewsAnalyzer:
     def __init__(self, use_finbert: bool = True, cache_dir: str = "./models"):
@@ -93,66 +95,7 @@ class NewsAnalyzer:
             return self._lightweight_financial_analysis(text)
 
     def _lightweight_financial_analysis(self, text: str) -> Tuple[float, str]:
-        import re
-
-        positive_words = {
-            'bullish', 'bull', 'rally', 'surge', 'soar', 'climb', 'rise', 'gain', 'up',
-            'growth', 'profit', 'earnings', 'beat', 'exceed', 'outperform', 'strong',
-            'robust', 'solid', 'healthy', 'positive', 'optimistic', 'confident',
-            'breakthrough', 'success', 'expansion', 'milestone', 'record', 'high',
-            'upgrade', 'buy', 'overweight', 'recommend', 'target', 'upside'
-        }
-        negative_words = {
-            'bearish', 'bear', 'crash', 'plunge', 'plummet', 'fall', 'drop', 'decline',
-            'loss', 'losses', 'down', 'weak', 'poor', 'disappointing', 'miss', 'below',
-            'underperform', 'concern', 'worry', 'fear', 'risk', 'threat', 'challenge',
-            'pressure', 'struggle', 'difficulty', 'problem', 'issue', 'negative',
-            'pessimistic', 'cautious', 'downgrade', 'sell', 'underweight', 'avoid'
-        }
-        high_weight_positive = {'surge', 'soar', 'skyrocket', 'breakthrough', 'record', 'beat', 'exceed'}
-        high_weight_negative = {'crash', 'plunge', 'plummet', 'collapse', 'devastating', 'disaster'}
-
-        text_lower = text.lower()
-        words = re.findall(r"\b\w+\b", text_lower)
-        if not words:
-            return 0.0, "neutral"
-
-        positive_score = 0.0
-        negative_score = 0.0
-        for w in words:
-            if w in positive_words:
-                positive_score += 2.0 if w in high_weight_positive else 1.0
-            elif w in negative_words:
-                negative_score += 2.0 if w in high_weight_negative else 1.0
-
-        if re.search(r"\d+%", text):
-            if positive_score > negative_score:
-                positive_score *= 1.3
-            elif negative_score > positive_score:
-                negative_score *= 1.3
-        if re.search(r"\$\d+|\d+\.\d+[BMK]?", text):
-            positive_score *= 1.1
-            negative_score *= 1.1
-
-        negation_patterns = [r"\bnot\s+(\w+)", r"\bno\s+(\w+)", r"\bnever\s+(\w+)"]
-        for pattern in negation_patterns:
-            for m in re.findall(pattern, text_lower):
-                if m in positive_words:
-                    positive_score -= 1.5
-                    negative_score += 1.0
-
-        total = len(words)
-        normalized_positive = positive_score / total
-        normalized_negative = negative_score / total
-        polarity = max(-1.0, min(1.0, (normalized_positive - normalized_negative) * 2))
-
-        if polarity > 0.15:
-            label = "positive"
-        elif polarity < -0.15:
-            label = "negative"
-        else:
-            label = "neutral"
-        return polarity, label
+        return classify(text)
 
     def analyze_sentiment(self, text: str) -> Tuple[float, str]:
         method = self.analysis_method

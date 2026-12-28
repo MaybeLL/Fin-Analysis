@@ -1,75 +1,69 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from typing import Any, Dict, List
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any, Callable, Dict, List
 
-import requests
-
+from ..errors import FinAnalysisError
+from ..paths import default_model_cache_dir
 from .analyzer import NewsAnalyzer
 from .db import NewsDatabase
 from .models import NewsItem
-from ..paths import default_model_cache_dir
+from .providers import fetch_alpha_vantage, fetch_finnhub
+from .times import db_to_iso, from_db, utc_now
+
+Fetcher = Callable[[str, str, int], List[NewsItem]]
+
+FETCHERS: Dict[str, Fetcher] = {
+    "alpha_vantage": fetch_alpha_vantage,
+    "finnhub": fetch_finnhub,
+}
 
 
 class NewsCollector:
+    """Fetches news from every configured provider, scores it, and stores it."""
+
     def __init__(self, config: Dict[str, Any] | None = None, db_path: str | None = None):
         self.config = config or {}
         analysis = self.config.get("analysis", {})
-        use_finbert = analysis.get("use_finbert", True)
-        cache_dir = analysis.get("model_cache_dir") or default_model_cache_dir()
-        self.analyzer = NewsAnalyzer(use_finbert=use_finbert, cache_dir=cache_dir)
+        self.analyzer = NewsAnalyzer(
+            use_finbert=analysis.get("use_finbert", True),
+            cache_dir=analysis.get("model_cache_dir") or default_model_cache_dir(),
+        )
         self.database = NewsDatabase(db_path)
 
-    def fetch_alpha_vantage_news(self, symbol: str, api_key: str) -> List[NewsItem]:
-        url = "https://www.alphavantage.co/query"
-        params = {"function": "NEWS_SENTIMENT", "tickers": symbol, "apikey": api_key, "limit": 50}
-        news_items: List[NewsItem] = []
-        try:
-            resp = requests.get(url, params=params, timeout=30)
-            data = resp.json()
-            if "feed" in data:
-                for item in data["feed"]:
-                    try:
-                        publish_time = datetime.strptime(item.get("time_published", ""), "%Y%m%dT%H%M%S")
-                    except Exception:
-                        publish_time = datetime.now()
-                    ni = NewsItem(
-                        title=item.get("title", ""),
-                        content=item.get("summary", ""),
-                        url=item.get("url", ""),
-                        publish_time=publish_time,
-                        source=item.get("source", "Alpha Vantage"),
-                    )
-                    score, label = self.analyzer.analyze_sentiment(ni.title + " " + ni.content)
-                    ni.sentiment_score = score
-                    ni.sentiment_label = label
-                    news_items.append(ni)
-        except Exception:
-            pass
-        return news_items
+    def collect(self, symbol: str, api_keys: Dict[str, str], days: int, max_age_minutes: int = 0) -> Dict[str, Any]:
+        """Return a per-provider status map; provider failures never raise."""
+        return {
+            provider: self._collect_from(provider, symbol, api_keys.get(provider), days, max_age_minutes)
+            for provider in FETCHERS
+        }
 
-    def fetch_finnhub_news(self, symbol: str, api_key: str) -> List[NewsItem]:
-        url = "https://finnhub.io/api/v1/company-news"
-        from_date = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
-        to_date = datetime.now().strftime("%Y-%m-%d")
-        params = {"symbol": symbol, "from": from_date, "to": to_date, "token": api_key}
-        news_items: List[NewsItem] = []
+    def _collect_from(
+        self, provider: str, symbol: str, api_key: str | None, days: int, max_age_minutes: int
+    ) -> Dict[str, Any]:
+        previous = self.database.get_collection(symbol, provider)
+        last_success = db_to_iso(previous["collected_at"]) if previous else None
+        if self._is_fresh(previous, days, max_age_minutes):
+            return {"status": "cached", "last_success_at": last_success}
+        if not api_key:
+            return {"status": "skipped", "code": "NO_API_KEY", "last_success_at": last_success}
         try:
-            resp = requests.get(url, params=params, timeout=30)
-            data = resp.json()
-            for item in data:
-                ni = NewsItem(
-                    title=item.get("headline", ""),
-                    content=item.get("summary", ""),
-                    url=item.get("url", ""),
-                    publish_time=datetime.fromtimestamp(item.get("datetime", 0)),
-                    source=item.get("source", "Finnhub"),
-                )
-                score, label = self.analyzer.analyze_sentiment(ni.title + " " + ni.content)
-                ni.sentiment_score = score
-                ni.sentiment_label = label
-                news_items.append(ni)
-        except Exception:
-            pass
-        return news_items
+            items = FETCHERS[provider](symbol, api_key, days)
+        except FinAnalysisError as e:
+            return {"status": "error", "code": e.code, "message": str(e), "last_success_at": last_success}
 
+        for item in items:
+            self.database.save_news(symbol, self._scored(item))
+        collected_at = self.database.record_collection(symbol, provider, days)
+        return {"status": "ok", "fetched": len(items), "last_success_at": db_to_iso(collected_at)}
+
+    @staticmethod
+    def _is_fresh(previous: Dict[str, Any] | None, days: int, max_age_minutes: int) -> bool:
+        if not previous or previous["window_days"] < days:
+            return False
+        return utc_now() - from_db(previous["collected_at"]) < timedelta(minutes=max_age_minutes)
+
+    def _scored(self, item: NewsItem) -> NewsItem:
+        score, label = self.analyzer.analyze_sentiment(f"{item.title}. {item.content}")
+        return replace(item, sentiment_score=score, sentiment_label=label)

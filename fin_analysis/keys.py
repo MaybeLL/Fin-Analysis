@@ -32,7 +32,7 @@ SETTING_KEYS: Dict[str, str] = {
 
 # Human labels used in prompts / config --show.
 LABELS: Dict[str, str] = {
-    "alpha_vantage": "Alpha Vantage",
+    "alpha_vantage": "Alpha Vantage (news needs a paid plan)",
     "finnhub": "Finnhub",
 }
 
