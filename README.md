@@ -12,7 +12,7 @@
 - 🧠 情感分析：轻量关键词分析（默认，零额外依赖）+ 可选 FinBERT（本地 ML 模型）
 - 💾 SQLite 存储，按股票/时间聚合报告
 - 🤖 Agent 友好：`analyze` 可直接分析任意文本，无需 API key 或数据库
-- 🧩 附带 Claude Code skill
+- 🧩 附带 Claude Code skill，用 `fin-analysis install-skill` 安装
 
 ## 安装
 
@@ -68,16 +68,19 @@ fin-analysis download-model               # 下载 ProsusAI/finbert 到本地缓
 
 ## 在 Claude Code 中使用
 
-在仓库目录安装命令、录入 key，再把 skill 链接到用户目录，之后在任何目录都能用：
+先安装 CLI，再用它安装配套的 skill，之后在任何目录都能用：
 
 ```bash
-uv tool install .
-fin-analysis init
-mkdir -p ~/.claude/skills
-ln -s "$PWD/.claude/skills/fin-analysis" ~/.claude/skills/fin-analysis
+uv tool install .            # 在仓库目录执行；发布到 PyPI 后可改为 uv tool install fin-analysis
+fin-analysis init            # 录入 API key
+fin-analysis install-skill   # 安装到 ~/.claude/skills/fin-analysis
 ```
 
-然后直接提问，例如“对比 NVDA 和 AMD 的估值和增长”。[SKILL.md](.claude/skills/fin-analysis/SKILL.md) 告诉 Claude 有哪些命令、怎样正确解读数据。
+重启 Claude Code 会话，然后直接提问，例如“对比 NVDA 和 AMD 的估值和增长”。skill 告诉 Claude 有哪些命令、怎样正确解读数据。
+
+- 升级 CLI 后再运行一次 `fin-analysis install-skill`，即可同步更新 skill。
+- 如果你手动改过已安装的 skill，命令会报 `SKILL_MODIFIED` 而不覆盖；加 `--force` 才会替换。
+- `--project` 只为当前项目安装（`./.claude/skills`）；`--dir <目录>` 安装到其他 agent 的 skills 目录。
 
 ## 使用方法
 
@@ -245,5 +248,5 @@ uv publish               # 发布到 PyPI（或 twine upload dist/*）
 - `fin_analysis/`：核心包
   - 入口：`cli.py`（子命令，JSON 输出）
   - 查询：`quotes.py`、`fundamentals.py`、`earnings.py`、`history.py`、`news.py`，每类数据一个模块
-  - 共用：`context.py`（配置、数据库、密钥）、`caching.py`（缓存与失败回退）、`profiles.py`（公司名称与币种）、`keys.py`、`errors.py`、`paths.py`
+  - 共用：`context.py`（配置、数据库、密钥）、`caching.py`（缓存与失败回退）、`profiles.py`（公司名称与币种）、`skill.py` 与 `skills/`（配套 skill 及其安装）、`keys.py`、`errors.py`、`paths.py`
   - `core/`：`finnhub.py` / `alpha_vantage.py`（数据源接口）、`http.py`、`collector.py`（新闻抓取与入库）、`relevance.py`（相关性判断）、`analyzer.py` / `lexicon.py`（情感）、`db.py`（SQLite）
