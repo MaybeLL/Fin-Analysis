@@ -10,9 +10,6 @@
     "alpha_vantage": "YOUR_ALPHA_VANTAGE_API_KEY",
     "finnhub": "YOUR_FINNHUB_API_KEY"
   },
-  "analysis": {
-    "use_finbert": true
-  },
   "aliases": {
     "AAPL": [
       "iPhone"

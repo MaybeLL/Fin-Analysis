@@ -15,71 +15,35 @@ concurrency:
 
 jobs:
   test:
-    name: Test (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        os: [ubuntu-latest]
+        node: ["22.13.0", "22", "24"]
+        include:
+          - { os: macos-latest, node: "24" }
+          - { os: windows-latest, node: "24" }
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: ${{ matrix.python-version }}
+          node-version: ${{ matrix.node }}
+          cache: npm
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
+      - run: npm ci
 
-      - name: Install package
-        run: uv pip install --system -e .
+      - run: npm test
 
-      - name: Check shell installer syntax
-        run: sh -n scripts/install.sh
-
-      - name: Compile Python sources
-        run: python -m compileall -q fin_analysis
-
-      - name: Run tests
-        run: python -m unittest discover -s tests -v
-
-      - name: Smoke test installed CLI entry point
+      - name: Install the packed package and run it
+        shell: bash
         env:
           FIN_ANALYSIS_HOME: ${{ runner.temp }}/fin-analysis
         run: |
+          npm install -g "./$(npm pack --silent | tail -n 1)"
           fin-analysis --version
-          fin-analysis analyze "Apple beats earnings" --method lightweight > "$RUNNER_TEMP/analyze.json"
-          python -c 'import json, os, pathlib; result = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "analyze.json").read_text()); assert result["engine"] == "lightweight"'
-
-  build:
-    name: Build distributions
-    runs-on: ubuntu-latest
-    needs: test
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Build wheel and source distribution
-        run: uv build
-
-      - name: Check that the wheel contains the skill
-        run: python -m zipfile -l dist/*.whl | grep -q "fin_analysis/skills/fin-analysis/SKILL.md"
-
-      - name: Inspect build artifacts
-        run: ls -lh dist/
+          fin-analysis analyze "Apple beats earnings" | grep '"positive"'
+          fin-analysis install-skill --dir "$FIN_ANALYSIS_HOME/skills" | grep '"installed"'
