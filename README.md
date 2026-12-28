@@ -1,6 +1,6 @@
 # fin-analysis
 
-美股投资分析数据的命令行工具：行情、基本面、业绩、历史股价、新闻与情感分析。它负责提供带来源和时间的数据，判断交给使用者或大模型。
+这个命令行工具提供美股行情、基本面、业绩、历史股价、新闻、做空持仓和美国宏观数据。它负责提供带来源和时间的数据，判断交给使用者或大模型。
 
 每个命令都向 stdout 输出一个 JSON 对象，诊断信息走 stderr，失败时返回非零退出码，方便 AI agent 和脚本直接调用。附带 Claude Code skill。
 
@@ -10,11 +10,12 @@
 
 ```bash
 npm install -g fin-analysis
-fin-analysis init            # 录入 API key
+fin-analysis macro cpi       # 免 Key，直接查询美国通胀
+fin-analysis init            # 行情、新闻、历史股价等命令需要 API key
 fin-analysis install-skill   # 可选：安装配套的 Claude Code skill
 ```
 
-API key 免费申请：
+`short-interest` 和 `macro` 可直接使用。其他数据源可免费申请 API key。
 
 - [Finnhub](https://finnhub.io/register)：行情、基本面、业绩、新闻
 - [Alpha Vantage](https://www.alphavantage.co/support/#api-key)：只用于历史股价，每天 25 次
@@ -36,6 +37,11 @@ API key 免费申请：
 | `fin-analysis earnings AAPL` | 下次财报日与预期、近 4 季业绩对比预期 | 1 天 |
 | `fin-analysis history AAPL` | 最近 100 个交易日的涨跌幅、回撤、波动率和价格 | 12 小时 |
 | `fin-analysis history AAPL --interval weekly --limit 260` | 同上，周线，最长 10 年 | 12 小时 |
+| `fin-analysis short-interest NVDA` | FINRA 未平仓空头股数、较上期变化、日均成交量和回补天数 | 6 小时 |
+| `fin-analysis macro treasury` | 美国国债收益率曲线、10 年减 2 年及 10 年减 3 个月的利差 | 6 小时 |
+| `fin-analysis macro cpi` | 美国 CPI-U 和核心 CPI 的指数、同比、环比 | 6 小时 |
+| `fin-analysis macro unemployment` | 美国失业率和较上月变化 | 6 小时 |
+| `fin-analysis macro payrolls` | 美国非农就业岗位总数和较上月净变化 | 6 小时 |
 | `fin-analysis news AAPL --days 3 --limit 10` | 新闻标题、摘要、链接、UTC 发布时间，最多回看 30 天 | 60 分钟 |
 | `fin-analysis report AAPL` | 新闻情感汇总；`--offline` 只读已入库的新闻 | 60 分钟 |
 | `fin-analysis collect AAPL TSLA` | 批量抓取新闻入库 | 不缓存 |
@@ -45,6 +51,16 @@ API key 免费申请：
 用 `--max-age 0` 强制刷新，例如财报刚公布时。每个命令的全部选项见 `fin-analysis <命令> --help`。
 
 失败时输出 `{"error": "...", "code": "..."}`。`collect` 中只要有一只股票失败就返回 1，成功的部分仍会入库。
+
+## 做空持仓和宏观数据
+
+`short-interest` 和 `macro` 默认按从新到旧的顺序返回 6 期 `observations`。用 `--limit 1` 只看最新一期，最多可取 24 期。限制条数不影响同比或环比计算。每个标的或指标单独缓存。刷新失败且有旧数据时，`source.status` 为 `stale`，`source.code` 提供原因。
+
+`as_of` 表示最新结算日、收益率日期或统计月份。数据可能在此之后才公布或修订。`source.fetched_at` 是 UTC 抓取时间，不能用于推断首次公布时间。
+
+- [FINRA](https://developer.finra.org/docs) 每月有两个做空持仓结算日。`short_shares` 是结算日未平仓空头股数，不能当作当天卖空成交量或流通股占比。`days_to_cover` 沿用 FINRA 报告值，1 表示一天或更短。拆股标记出现时不计算 `change_percent`。查不到记录会返回 `NO_DATA`，不能据此判断空头仓位为零。
+- [美国财政部](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve) 的名义收益率 `yields_percent` 以百分数表示，期限从 3 个月到 30 年。`spread_10y_2y_bps` 和 `spread_10y_3m_bps` 以基点表示，负数表示对应期限倒挂。
+- [美国劳工统计局（BLS）](https://www.bls.gov/developers/api_faqs.htm) 的三个指标共用免注册额度，每天 25 次查询。CPI-U 指数和同比采用未季调序列，环比采用季调序列。核心 CPI 剔除食品和能源。失业率和非农就业均已季调，失业率变化 `change_pp` 的单位是百分点，`jobs` 和 `change_jobs` 的单位是岗位。初值标为 `preliminary: true`。缺月时相关变化为 `null`，详见 `warnings`。
 
 ## 如何解读数据
 

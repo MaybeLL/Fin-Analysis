@@ -1,6 +1,6 @@
 ---
 name: fin-analysis
-description: Look up current US stock prices, valuation, growth, earnings results and dates, company news, and news sentiment with the `fin-analysis` CLI. Use when the user asks about a US-listed stock or ETF, wants to compare companies, or needs market data for an investment question. 用于查询美股行情、估值、财报、新闻，以及个股分析与对比。
+description: Look up current US stock prices, valuation, growth, earnings results and dates, company news, news sentiment, FINRA short interest, US Treasury yields, inflation, and employment with the `fin-analysis` CLI. Use when the user asks about a US-listed stock or ETF, wants to compare companies, or needs market data for an investment question. 用于查询美股行情、估值、财报、新闻、做空持仓、美债收益率、CPI、失业率、非农就业以及个股分析与对比。
 ---
 
 # fin-analysis
@@ -14,15 +14,26 @@ Every command prints one JSON object to stdout. On failure it exits non-zero wit
 | `fin-analysis earnings NVDA` | Next report date and estimates, last 4 quarters versus estimates |
 | `fin-analysis history NVDA` | Last 100 trading days: returns, range, drawdown, volatility, prices |
 | `fin-analysis history NVDA --interval weekly --limit 260` | Same from weekly prices, up to 10 years (520) |
+| `fin-analysis short-interest NVDA` | FINRA short shares, percent change, daily average volume and days to cover by settlement |
+| `fin-analysis macro treasury` | US nominal Treasury yields in percent and 10y−2y / 10y−3m spreads in basis points |
+| `fin-analysis macro cpi` | US CPI-U and core CPI, unadjusted index and YoY %, seasonally adjusted MoM % |
+| `fin-analysis macro unemployment` | US seasonally adjusted unemployment rate in percent and monthly change in percentage points |
+| `fin-analysis macro payrolls` | US seasonally adjusted nonfarm jobs and monthly change in jobs, already converted from thousands |
 | `fin-analysis news NVDA --days 7 --limit 20` | Articles with summary, URL, and time (at most 30 days, 100 articles) |
 | `fin-analysis report NVDA --days 7` | News sentiment counts and average, for screening several stocks |
 
 To compare stocks, run one command per symbol. Results are cached; `--max-age 0` forces a refresh, for example
-right after an earnings release. The shared limit is 60 requests per minute,
-but `history` allows only 25 fetches per day: use it when needed, one symbol at a time, and avoid `--max-age 0`.
+right after an earnings release. Finnhub allows 60 requests per minute. `history` allows only 25 fetches per day: use it when needed, one symbol at a time, and avoid `--max-age 0`.
 
 Not available: intraday prices, analyst price targets, dividends, ETF holdings, non-US listings. Say so instead of
 filling the gap from memory.
+
+## Public data without API keys
+
+- `short-interest` and `macro` return `observations` newest first (default 6, `--limit` 1–24). They cache for 6 hours. BLS allows 25 anonymous queries per day across CPI, unemployment and payrolls. Avoid unnecessary `--max-age 0` refreshes.
+- Cite `source.provider` and `as_of`. Settlement dates and observation months can precede publication. Never assume the figures were available on the observation date. BLS values marked `preliminary` can be revised.
+- FINRA reports outstanding short shares twice monthly. Distinguish these from daily short volume and percent of float. Days to cover of 1 means at most one day. Respect null changes around splits. No records does not imply zero short interest.
+- Negative Treasury spreads indicate inversion for those tenors. Do not infer causation from changes in yields, macro data or short interest alone.
 
 ## Reading the data
 

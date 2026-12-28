@@ -21,6 +21,7 @@ export interface Harness {
   api: Record<string, Reply>;
   /** The names requested so far. */
   calls: string[];
+  requests: { url: URL; init?: RequestInit }[];
   count(name: string): number;
   cli(...argv: string[]): Promise<{ code: number; result: Json }>;
 }
@@ -35,6 +36,7 @@ export function useHarness(config: Json = {}, keys = { finnhub: "fh-key", alphaV
     harness.home = mkdtempSync(join(tmpdir(), "fin-analysis-"));
     harness.api = { "stock/profile2": { name: "Apple Inc.", currency: "USD", estimateCurrency: "USD" } };
     harness.calls = [];
+    harness.requests = [];
     harness.count = (name) => harness.calls.filter((call) => call === name).length;
     Object.assign(process.env, {
       FIN_ANALYSIS_HOME: harness.home,
@@ -49,7 +51,11 @@ export function useHarness(config: Json = {}, keys = { finnhub: "fh-key", alphaV
       return { code, result: JSON.parse(output) };
     };
     console.error = () => {};
-    globalThis.fetch = (async (input: URL) => respond(harness, new URL(input))) as typeof fetch;
+    globalThis.fetch = (async (input: URL, init?: RequestInit) => {
+      const url = new URL(input);
+      harness.requests.push({ url, init });
+      return respond(harness, url);
+    }) as typeof fetch;
   });
   afterEach(() => {
     harness.context.db.close();
@@ -75,6 +81,7 @@ function respond(harness: Harness, url: URL): Response {
   if (reply instanceof Error) throw reply;
   if (typeof reply === "object" && reply !== null && "http" in reply) {
     const { http, body } = reply as ReturnType<typeof HTTP>;
+    if (http === 204) return new Response(null, { status: http });
     return new Response(typeof body === "string" ? body : JSON.stringify(body), { status: http });
   }
   return Response.json(reply);
