@@ -135,7 +135,7 @@ def cmd_news(args: argparse.Namespace) -> int:
 
     with stdout_to_stderr():
         analyzer = StockNewsAnalyzer(config_file=args.config, db_path=args.db)
-        result = analyzer.get_news(args.symbol, args.days, args.limit, args.max_age)
+        result = analyzer.get_news(args.symbol, args.days, args.limit, args.max_age, args.include_unrelated)
 
     _emit(result)
     return 0
@@ -317,6 +317,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_news.add_argument("--days", type=int, default=7)
     p_news.add_argument("--limit", type=int, default=20)
     p_news.add_argument("--max-age", type=int, default=60, help="Reuse news fetched within this many minutes.")
+    p_news.add_argument("--include-unrelated", action="store_true", help="Keep articles that never mention the company.")
     p_news.add_argument("--config", default=None)
     p_news.add_argument("--db", default=None)
     p_news.set_defaults(func=cmd_news)

@@ -89,6 +89,17 @@ claude mcp add --scope user fin-analysis -- fin-analysis serve
 - `error`：抓取失败，`code` 为 `RATE_LIMITED`、`INVALID_API_KEY`、`PLAN_REQUIRED`、`NETWORK_ERROR` 或 `PROVIDER_ERROR`
 - `skipped`：没有配置 API key
 
+**完整性**：Finnhub 单次最多返回约 250 条，热门股票会自动往前翻页（冷门股票仍只需 1 次请求）。单日新闻超过上限时无法取全，
+这些日期（UTC）会列在 `incomplete_dates` 中。
+
+**相关性**：数据源会混入没有提到该公司的文章。默认只返回并统计标题或摘要提到公司名或代码的文章，被排除的数量见
+`relevance.unrelated_news`；需要全部文章时传 `include_unrelated: true`（CLI 为 `--include-unrelated`）。查不到公司名时
+（例如 ETF）不过滤，`relevance.filtered` 为 `false`。可以在 `config.json` 中补充别名：
+
+```json
+{ "aliases": { "AAPL": ["iPhone", "Tim Cook"] } }
+```
+
 > 默认的情感分析只是关键词规则，无法理解复杂语境（例如“亏损收窄”），仅供参考。
 
 ## 使用方法
@@ -149,7 +160,11 @@ python -m fin_analysis analyze "..."
   "average_sentiment_score": 0.156,
   "overall_sentiment": "positive",
   "recent_headlines": ["..."],
-  "last_success_at": { "alpha_vantage": null, "finnhub": "2026-01-02T03:04:05Z" }
+  "relevance": { "filtered": true, "matched_terms": ["AAPL", "Apple"], "unrelated_news": 14 },
+  "sources": {
+    "alpha_vantage": { "last_success_at": null },
+    "finnhub": { "last_success_at": "2026-01-02T03:04:05Z", "window_days": 7, "incomplete_dates": [] }
+  }
 }
 ```
 
@@ -218,6 +233,6 @@ uv publish               # 发布到 PyPI（或 twine upload dist/*）
   - `cli.py`：CLI 入口（子命令，JSON 输出）
   - `mcp_server.py`：MCP server（`serve`）
   - `service.py`：编排（配置、抓取、报告、调度）
-  - `core/`：`analyzer.py`（情感）、`lexicon.py`（关键词规则）、`providers.py`（新闻源接口）、`collector.py`（抓取与入库）、`db.py`（SQLite）、`models.py`
+  - `core/`：`analyzer.py`（情感）、`lexicon.py`（关键词规则）、`providers.py`（新闻源接口）、`relevance.py`（相关性判断）、`collector.py`（抓取与入库）、`db.py`（SQLite）、`models.py`
   - `paths.py`：数据/配置/缓存路径
 - `stock_news_analyzer.py`：向后兼容的 CLI 薄 shim

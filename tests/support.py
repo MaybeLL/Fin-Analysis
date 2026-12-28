@@ -11,12 +11,17 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from fin_analysis.core import collector
-from fin_analysis.core.models import NewsItem
+from fin_analysis.core.models import FetchResult, NewsItem
 from fin_analysis.service import StockNewsAnalyzer
 
 
 def news(title: str = "Apple beats estimates", url: str = "https://example.com/1") -> NewsItem:
     return NewsItem(title=title, content="", url=url, source="Test", publish_time=datetime.now(timezone.utc))
+
+
+
+def fetched(*items: NewsItem, incomplete_dates: list[str] | None = None) -> FetchResult:
+    return FetchResult(list(items), incomplete_dates or [])
 
 
 class ServiceTestCase(unittest.TestCase):
@@ -32,9 +37,11 @@ class ServiceTestCase(unittest.TestCase):
         env = {**self.keys, "FIN_ANALYSIS_HOME": tmp.name}
         self.start(patch.dict(os.environ, env))
         self.start(patch("fin_analysis.keys.load_dotenv"))  # ignore a developer's own .env
-        self.alpha_vantage = Mock(return_value=[])
-        self.finnhub = Mock(return_value=[])
+        self.alpha_vantage = Mock(return_value=fetched())
+        self.finnhub = Mock(return_value=fetched())
         self.start(patch.dict(collector.FETCHERS, {"alpha_vantage": self.alpha_vantage, "finnhub": self.finnhub}))
+        self.company_name = Mock(return_value="Apple Inc.")
+        self.start(patch.object(collector, "fetch_company_name", self.company_name))
         self.service = StockNewsAnalyzer()
 
     def start(self, patcher) -> None:

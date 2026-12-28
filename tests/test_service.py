@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from fin_analysis.errors import FinAnalysisError
-from tests.support import ServiceTestCase, news
+from tests.support import ServiceTestCase, fetched, news
 
 LIMITED = FinAnalysisError("limit reached", "RATE_LIMITED")
 
@@ -11,7 +12,7 @@ LIMITED = FinAnalysisError("limit reached", "RATE_LIMITED")
 class ServiceTests(ServiceTestCase):
     def test_partial_failure_is_reported_next_to_the_news(self) -> None:
         self.alpha_vantage.side_effect = LIMITED
-        self.finnhub.return_value = [news()]
+        self.finnhub.return_value = fetched(news())
         result = self.service.get_news("aapl")
         self.assertEqual(result["symbol"], "AAPL")
         self.assertEqual(result["total_news"], 1)
@@ -28,7 +29,7 @@ class ServiceTests(ServiceTestCase):
         self.assertEqual(ctx.exception.code, "RATE_LIMITED")
 
     def test_failure_falls_back_to_stored_news(self) -> None:
-        self.finnhub.return_value = [news()]
+        self.finnhub.return_value = fetched(news())
         self.service.get_news("AAPL")
         self.alpha_vantage.side_effect = self.finnhub.side_effect = LIMITED
         result = self.service.get_news("AAPL", max_age_minutes=0)
@@ -51,7 +52,7 @@ class ServiceTests(ServiceTestCase):
         self.assertEqual(self.finnhub.call_count, 2)
 
     def test_limit_does_not_change_total(self) -> None:
-        self.finnhub.return_value = [news(url=f"https://example.com/{i}") for i in range(3)]
+        self.finnhub.return_value = fetched(*(news(url=f"https://example.com/{i}") for i in range(3)))
         result = self.service.get_news("AAPL", limit=2)
         self.assertEqual((len(result["news"]), result["total_news"]), (2, 3))
 
@@ -61,9 +62,41 @@ class ServiceTests(ServiceTestCase):
         self.assertEqual(ctx.exception.code, "NOT_COLLECTED")
 
     def test_stored_report_can_look_back_further_than_one_fetch(self) -> None:
-        self.finnhub.return_value = [news()]
+        self.finnhub.return_value = fetched(news())
         self.service.get_news("AAPL")
         self.assertEqual(self.service.generate_analysis_report("AAPL", 90)["total_news"], 1)
+
+    def test_unrelated_news_is_counted_but_not_returned_or_scored(self) -> None:
+        self.finnhub.return_value = fetched(news(), news("Nike shares plunge", "https://example.com/2"))
+        result = self.service.get_news("AAPL")
+        self.assertEqual([n["title"] for n in result["news"]], ["Apple beats estimates"])
+        self.assertEqual(result["news"][0]["mentioned_in"], "title")
+        self.assertEqual((result["total_news"], result["relevance"]["unrelated_news"]), (1, 1))
+        self.assertEqual(self.service.get_sentiment_report("AAPL")["sentiment_distribution"]["negative"], 0)
+        self.assertEqual(self.service.get_news("AAPL", include_unrelated=True)["total_news"], 2)
+        self.company_name.assert_called_once()
+
+    def test_news_is_not_filtered_when_the_company_name_is_unknown(self) -> None:
+        self.company_name.return_value = None
+        self.finnhub.return_value = fetched(news("Stocks rally"))
+        result = self.service.get_news("SPY")
+        self.assertEqual(result["total_news"], 1)
+        self.assertFalse(result["relevance"]["filtered"])
+
+    def test_company_lookup_failure_does_not_lose_news(self) -> None:
+        self.company_name.side_effect = LIMITED
+        self.finnhub.return_value = fetched(news())
+        self.assertEqual(self.service.get_news("AAPL")["total_news"], 1)
+
+    def test_incomplete_dates_survive_caching_and_respect_the_window(self) -> None:
+        today = datetime.now(timezone.utc).date()
+        recent, older = str(today - timedelta(days=1)), str(today - timedelta(days=6))
+        self.finnhub.return_value = fetched(news(), incomplete_dates=[older, recent])
+        self.assertEqual(self.service.get_news("AAPL")["sources"]["finnhub"]["incomplete_dates"], [older, recent])
+        cached = self.service.get_news("AAPL", days=2)["sources"]["finnhub"]
+        self.assertEqual((cached["status"], cached["incomplete_dates"]), ("cached", [recent]))
+        stored = self.service.generate_analysis_report("AAPL")["sources"]["finnhub"]
+        self.assertEqual(stored["incomplete_dates"], [older, recent])
 
     def test_rejects_bad_input_before_fetching(self) -> None:
         for kwargs in ({"symbol": "../x"}, {"symbol": "AAPL", "days": 0}, {"symbol": "AAPL", "limit": 0}):

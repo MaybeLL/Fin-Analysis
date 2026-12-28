@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fin_analysis.cli import main
 from fin_analysis.errors import FinAnalysisError
-from tests.support import ServiceTestCase, news
+from tests.support import ServiceTestCase, fetched, news
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -74,7 +74,7 @@ class CollectCommandTests(ServiceTestCase):
 
     def test_partial_and_total_failure_exit_codes(self) -> None:
         self.alpha_vantage.side_effect = FinAnalysisError("limit", "RATE_LIMITED")
-        self.finnhub.return_value = [news()]
+        self.finnhub.return_value = fetched(news())
         code, result = self.run_cli("collect", "--symbols", "aapl")
         self.assertEqual((code, result["collected"]), (0, {"AAPL": 1}))
         self.assertEqual(result["sources"]["AAPL"]["alpha_vantage"]["code"], "RATE_LIMITED")
@@ -85,7 +85,7 @@ class CollectCommandTests(ServiceTestCase):
         self.assertIn("error", result)
 
     def test_news_and_report(self) -> None:
-        self.finnhub.return_value = [news()]
+        self.finnhub.return_value = fetched(news())
         code, result = self.run_cli("news", "aapl")
         self.assertEqual((code, result["total_news"]), (0, 1))
         code, result = self.run_cli("report", "aapl")
