@@ -15,8 +15,10 @@ import { classify } from "./core/lexicon.js";
 import { normalizeSymbol, round } from "./core/validation.js";
 import { EARNINGS_MAX_AGE, getEarnings } from "./earnings.js";
 import { FinAnalysisError } from "./errors.js";
+import { FILINGS_MAX_AGE, getFilings } from "./filings.js";
 import { FUNDAMENTALS_MAX_AGE, getFundamentals } from "./fundamentals.js";
 import { getPriceHistory, HISTORY_MAX_AGE } from "./history.js";
+import { getInsiders } from "./insiders.js";
 import type { Json } from "./json.js";
 import * as keys from "./keys.js";
 import type { Provider } from "./keys.js";
@@ -25,6 +27,7 @@ import { collectNews, getNews, getSentimentReport, getStoredReport, NEWS_MAX_AGE
 import { getQuote, QUOTE_MAX_AGE } from "./quotes.js";
 import { getShortInterest, SHORT_INTEREST_MAX_AGE } from "./short-interest.js";
 import { installSkill, projectSkillsDir, userSkillsDir } from "./skill.js";
+import { getStatements, STATEMENTS_MAX_AGE } from "./statements.js";
 
 interface Option {
   help: string;
@@ -119,6 +122,37 @@ export const COMMANDS: Record<string, Command> = {
   earnings: marketData(
     "Print the next earnings date and recent results against estimates.", EARNINGS_MAX_AGE, getEarnings,
   ),
+  filings: {
+    usage: "SYMBOL",
+    help: "Print recent SEC filings and original document links. Set SEC_USER_AGENT.",
+    options: {
+      form: { value: "FORMS", help: "Exact form names separated by commas, e.g. 10-K,10-Q,8-K." },
+      limit: { value: "N", help: "Maximum filings (default 10, at most 100)." },
+      ...maxAge(FILINGS_MAX_AGE), ...COMMON,
+    },
+    run: (a) => getFilings(a.context(), a.single("SYMBOL"), a.text("form"), a.number("limit"), a.number("max-age")),
+  },
+  statements: {
+    usage: "SYMBOL",
+    help: "Print selected income, balance sheet and cash flow figures from SEC XBRL. Set SEC_USER_AGENT.",
+    options: {
+      period: { value: "annual|quarterly", help: "Fiscal periods (default annual)." },
+      currency: { value: "CODE", help: "Select a currency disclosed by the issuer, without conversion." },
+      limit: { value: "N", help: "Maximum periods (default 4, at most 8)." },
+      ...maxAge(STATEMENTS_MAX_AGE), ...COMMON,
+    },
+    run: (a) => getStatements(a.context(), a.single("SYMBOL"), a.text("period"), a.number("limit"),
+      a.number("max-age"), a.text("currency")),
+  },
+  insiders: {
+    usage: "SYMBOL",
+    help: "Print insider transactions from SEC Form 4 and 4/A. Set SEC_USER_AGENT.",
+    options: {
+      limit: { value: "N", help: "Maximum ownership filings (default 5, at most 20)." },
+      ...maxAge(FILINGS_MAX_AGE), ...COMMON,
+    },
+    run: (a) => getInsiders(a.context(), a.single("SYMBOL"), a.number("limit"), a.number("max-age")),
+  },
   "short-interest": {
     usage: "SYMBOL",
     help: "Print FINRA short interest by settlement date (no API key).",

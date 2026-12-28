@@ -1,6 +1,6 @@
 # fin-analysis
 
-这个命令行工具提供美股行情、基本面、业绩、历史股价、新闻、做空持仓和美国宏观数据。它负责提供带来源和时间的数据，判断交给使用者或大模型。
+这个命令行工具提供美股行情、基本面、业绩、历史股价、SEC 公告、财务报表、内部人交易、新闻、做空持仓和美国宏观数据。它负责提供带来源和时间的数据，判断交给使用者或大模型。
 
 每个命令都向 stdout 输出一个 JSON 对象，诊断信息走 stderr，失败时返回非零退出码，方便 AI agent 和脚本直接调用。附带 Claude Code skill。
 
@@ -15,7 +15,7 @@ fin-analysis init            # 行情、新闻、历史股价等命令需要 API
 fin-analysis install-skill   # 可选：安装配套的 Claude Code skill
 ```
 
-`short-interest` 和 `macro` 可直接使用。其他数据源可免费申请 API key。
+`short-interest` 和 `macro` 可直接使用。SEC EDGAR 需要声明联系人，详见下文。其余数据源可免费申请 API key。
 
 - [Finnhub](https://finnhub.io/register)：行情、基本面、业绩、新闻
 - [Alpha Vantage](https://www.alphavantage.co/support/#api-key)：只用于历史股价，每天 25 次
@@ -37,6 +37,9 @@ fin-analysis install-skill   # 可选：安装配套的 Claude Code skill
 | `fin-analysis earnings AAPL` | 下次财报日与预期、近 4 季业绩对比预期 | 1 天 |
 | `fin-analysis history AAPL` | 最近 100 个交易日的涨跌幅、回撤、波动率和价格 | 12 小时 |
 | `fin-analysis history AAPL --interval weekly --limit 260` | 同上，周线，最长 10 年 | 12 小时 |
+| `fin-analysis filings AAPL --form 10-K,10-Q,8-K` | SEC 公告、报告期、申报日期和原文链接 | 1 小时 |
+| `fin-analysis statements AAPL --period quarterly` | 利润表、资产负债表、现金流量表的主要科目 | 6 小时 |
+| `fin-analysis insiders NVDA` | Form 4 和 4/A 的申报人、交易明细、计划标记和原文 | 1 小时 |
 | `fin-analysis short-interest NVDA` | FINRA 未平仓空头股数、较上期变化、日均成交量和回补天数 | 6 小时 |
 | `fin-analysis macro treasury` | 美国国债收益率曲线、10 年减 2 年及 10 年减 3 个月的利差 | 6 小时 |
 | `fin-analysis macro cpi` | 美国 CPI-U 和核心 CPI 的指数、同比、环比 | 6 小时 |
@@ -51,6 +54,26 @@ fin-analysis install-skill   # 可选：安装配套的 Claude Code skill
 用 `--max-age 0` 强制刷新，例如财报刚公布时。每个命令的全部选项见 `fin-analysis <命令> --help`。
 
 失败时输出 `{"error": "...", "code": "..."}`。`collect` 中只要有一只股票失败就返回 1，成功的部分仍会入库。
+
+## SEC EDGAR
+
+SEC 的[公开数据接口](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)无需 API key。按[访问规范](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)，请把下面的占位值替换为自己的姓名或机构名和有效联系邮箱，使用英文字符。也可以把 `SEC_USER_AGENT` 写入 `~/.fin-analysis/.env`。该值会作为请求头发送给 SEC。
+
+```bash
+export SEC_USER_AGENT="Your Name you@example.com"
+fin-analysis filings AAPL --form 10-K,10-Q,8-K --limit 5
+fin-analysis statements AAPL --period annual
+fin-analysis statements AAPL --period quarterly --limit 8
+fin-analysis statements TSM --currency TWD
+fin-analysis insiders NVDA --limit 3
+```
+
+三个命令共用 SEC 股票代码表和近期申报清单，支持 `BRK.B` 等代码。每个进程内的请求至少间隔 150 毫秒。请串行查询，避免多个进程合计超过 SEC 每秒 10 次的限制。代码表缓存 24 小时，按申报编号缓存的 Form 4 明细保留 30 天，`--max-age 0` 强制刷新。工作目录中的 `.env` 优先于数据目录中的同名文件。
+
+- **公告**。默认返回最近 10 份，最多 100 份。可用 `--form` 按表格名称精确过滤，修订版需单独列出，如 `10-K,10-K/A`。只查询 SEC 的近期窗口，`older_files: true` 表示另有历史归档。无匹配表示窗口内未找到。
+- **财务报表**。默认最近 4 个财年，最多 8 期。只匹配近期清单，申报频繁的公司可能不足指定期数。年度覆盖能匹配 XBRL 的 10-K、20-F、40-F，季度使用 10-Q 和可与第三季度对齐的 10-K。返回原始申报中的公司整体金额，以 `currency` 为单位。遇到多币种，按 `available_currencies` 指定一种，程序不换汇。检查 `unavailable_reports` 了解未匹配到结构化数据的较新公告。
+- **财务口径**。按 `accession` 和 `period_end` 匹配原始报告，`source_tags` 给出每项 XBRL 标签。优先取单季值，必要时用同口径累计值相减，`derived_fields` 标明推算科目，`prior_accession` 指向上期。资产负债表取期末余额。未自动合并修订报告。银行营收、口径冲突或缺失的科目会置为空，详见每期 `warnings`。
+- **内部人交易**。默认取最近 5 份表格，最多 20 份，一份可含多位申报人和多笔交易。先看 `filed`、交易日期 `date`、`code`、`derivative`、`plan_10b5_1` 和原文脚注。授股、行权、代扣税与主动买卖含义不同。4/A 是更正，直接相加可能重复统计。外层 `source` 反映清单状态，每份表格单独列出明细来源和缓存状态。
 
 ## 做空持仓和宏观数据
 
